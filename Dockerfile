@@ -26,6 +26,6 @@ COPY src ./src
 RUN pip install --no-cache-dir -e . --no-deps
 
 # Solara serves on all interfaces so the container port is reachable.
+# $PORT lets any host (Render, Fly, Cloud Run) choose the port; Spaces uses the 7860 default.
 EXPOSE 7860
-CMD ["solara", "run", "src/wildlife/viz/web.py", \
-     "--host", "0.0.0.0", "--port", "7860", "--no-open", "--production"]
+CMD solara run src/wildlife/viz/web.py --host 0.0.0.0 --port "${PORT:-7860}" --no-open --production

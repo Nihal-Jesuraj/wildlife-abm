@@ -1,0 +1,16 @@
+# Render Blueprint: a free Docker web service running the Solara visualisation.
+#
+# Connect this repository in Render ("New +" -> "Blueprint"), pick this repo, and Render reads this
+# file. The free plan sleeps after ~15 minutes without traffic and wakes on the next request
+# (first load then takes 30-60 s). No environment variables or secrets are needed.
+
+services:
+  - type: web
+    name: wildlife-abm
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeployTrigger: commit

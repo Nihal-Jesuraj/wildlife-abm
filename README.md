@@ -174,7 +174,13 @@ hf auth login                       # once
 python deploy/push_space.py         # upload and wait; --no-wait to skip waiting
 ```
 
-Nothing in the core package or its 48 tests depends on either file.
+**Free always-on hosts.** `render.yaml` is a Render Blueprint for a free Docker web service: connect the
+repository in Render, it reads the file, and the service sleeps after ~15 idle minutes and wakes on the next
+request. The image honours `$PORT`, so the same `Dockerfile` works on Render, Fly, Cloud Run or a plain VPS
+without changes. (Docker Spaces on Hugging Face's free tier now require a PRO plan; static Spaces cannot run a
+Solara kernel.)
+
+Nothing in the core package or its 48 tests depends on any of these files.
 
 **Notes.** (1) `import mesa.visualization` needs `networkx`, which Mesa 3.5.4's own `viz` extra does not list,
 so the extra here adds it (checked: an environment built from Mesa's list fails on import). (2) Mesa 3.5.4's
