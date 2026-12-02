@@ -158,18 +158,23 @@ address; the default private visibility is enough for you. Over SSH use `ssh -L 
 needed, so the *server* needs internet access once; on a locked-down machine install Solara's bundled copy
 instead: `pip install solara-assets2==1.1.0` (the same files, offline; tested with this app, not part of the extra).
 
-**Deploy.** The app is a normal Solara server, so any container host will run it. This repository ships two
-Dockerfiles:
+**Deploy.** The app is a normal Solara server, so any container host will run it:
 
 ```bash
-docker build -t wildlife-abm .                       # Dockerfile: image from this checkout
-docker run --rm -p 7860:7860 wildlife-abm             # then open http://localhost:7860
+docker build -t wildlife-abm .                        # image from this checkout
+docker run --rm -p 7860:7860 wildlife-abm              # then open http://localhost:7860
 ```
 
-`deploy/hf-space/` holds the tiny Space repository used for the public demo: a Dockerfile that clones this
-repository at build time plus the README frontmatter that makes Hugging Face build it as a Docker Space on port
-7860. Pushing to GitHub is therefore the only thing needed to update the demo (then *Factory rebuild* in the
-Space settings). The core package and its 48 tests are unaffected by either file.
+The public demo runs on a Hugging Face Docker Space (port 7860). `deploy/push_space.py` uploads the `Dockerfile`,
+`src/` and the two lock files plus the Space README (`deploy/hf-space/README.md`, which carries the
+`sdk: docker` frontmatter), then waits for the build:
+
+```bash
+hf auth login                       # once
+python deploy/push_space.py         # upload and wait; --no-wait to skip waiting
+```
+
+Nothing in the core package or its 48 tests depends on either file.
 
 **Notes.** (1) `import mesa.visualization` needs `networkx`, which Mesa 3.5.4's own `viz` extra does not list,
 so the extra here adds it (checked: an environment built from Mesa's list fails on import). (2) Mesa 3.5.4's
