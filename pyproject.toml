@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wildlife-abm"
+version = "0.1.0"
+description = "Poacher learning vs ranger patrol policies in a synthetic park (Mesa ABM)"
+requires-python = ">=3.12"
+dependencies = [
+    "mesa==3.5.4",
+    "numpy",
+    "pandas",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# Live visualisation (src/wildlife/viz/web.py). Mesa 3.5.4 declares `viz = altair, matplotlib, solara>=1.65.2,
+# starlette`, but `import mesa.visualization` also hard-imports networkx (mpl_space_drawing.py, space_drawers.py),
+# which that extra omits, so it is added here. matplotlib is already a core dependency.
+# Exact versions: requirements-viz.lock. The core install never needs any of these.
+viz = [
+    "solara>=1.65.2",
+    "altair",
+    "networkx",
+    "starlette",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+filterwarnings = ["error::FutureWarning"]

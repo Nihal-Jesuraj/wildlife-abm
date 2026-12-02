@@ -1,0 +1,14 @@
+# Keep the build context small: the app only needs the lock files, pyproject, README and src/.
+.venv/
+.git/
+.github/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+*.egg-info/
+results/
+docs/
+tests/
+experiments/
+*.zip
+.DS_Store
