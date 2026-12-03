@@ -12,6 +12,7 @@ Parameters are frozen by writing experiments/calibrated_params.json and tagging 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -30,14 +31,35 @@ H0_BAND = (0.12, 0.30)          # animals/tick, zero-ranger harvest [A]
 H_TARGET_BAND = (0.5, 0.9)      # adaptive policy manipulation check [A]
 SAFETY = 0.35                   # p_arrival * quota must not exceed this
 MSY = None                      # computed from the parameters below
+VALID_STAGES = frozenset({"b", "c", "d", "e"})
 
 
 def _parse_sets(items):
     out = {}
     for it in items or []:
+        if "=" not in it:
+            raise ValueError(f"expected key=value override, got {it!r}")
         k, v = it.split("=", 1)
-        out[k] = json.loads(v) if v[0] in "-0123456789[tf" else v
+        if not v:
+            raise ValueError(f"empty value for override {k!r}")
+        low = v.lower()
+        if low in ("true", "false"):
+            out[k] = (low == "true")
+        elif low in ("null", "none"):
+            out[k] = None
+        elif v[0] in "-0123456789[":
+            out[k] = json.loads(v)
+        else:
+            out[k] = v
     return out
+
+
+def _pilot_dir(root: str | Path, base: dict) -> Path:
+    if not base:
+        return Path(root) / "defaults"
+    raw = "".join(f"{k}{v}_" for k, v in sorted(base.items()))
+    digest = hashlib.blake2b(json.dumps(base, sort_keys=True).encode("utf-8"), digest_size=4).hexdigest()
+    return Path(root) / f"{raw[:70]}{digest}"
 
 
 def _ensure_runs(specs, out, workers):
@@ -55,6 +77,9 @@ def stage_b(df, base, lines):
     p = build_params(base)
     msy = p.K * (p.r - p.d) ** 2 / (4 * p.r)
     z = df[df.cell == "zero_rangers"]
+    if z.empty:
+        lines += ["## C-b  zero-ranger harvest h0", "- no `zero_rangers` runs found."]
+        return
     h = z["h_last500"].to_numpy()
     ok_band = H0_BAND[0] <= h.mean() <= H0_BAND[1]
     ok_collapse = int(z["collapsed"].sum()) == 0
@@ -79,6 +104,9 @@ def stage_c(df, lines):
     on = df[df.cell == "fix_ON"].set_index("seed")["P"].sort_index()
     off = df[df.cell == "fix_OFF"].set_index("seed")["P"].sort_index()
     d = (on - off).dropna().to_numpy()
+    if len(d) < 2:
+        lines += ["## C-c  learning has a detectable effect", f"- need >= 2 paired seeds, found {len(d)}."]
+        return
     m, lo, hi = t_interval(d)
     ok = lo > 0 or hi < 0
     lines += ["## C-c  learning has a detectable effect (fixed route, 3 teams, ON vs OFF)",
@@ -148,9 +176,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     base = {**configs.load_base(a.params), **_parse_sets(a.set)}
-    stages = set(a.stage.split(","))
+    stages = {s.strip() for s in a.stage.split(",") if s.strip()}
+    unknown = stages - VALID_STAGES
+    if not stages or unknown:
+        raise ValueError(f"invalid calibration stage(s): {sorted(unknown) or 'empty'}; expected subset of {sorted(VALID_STAGES)}")
     seeds = tuple(range(a.seed0, a.seed0 + a.seeds))
-    out = Path(a.out) / "".join(f"{k}{v}_" for k, v in sorted(base.items()))[:80]   # one folder per setting
+    out = _pilot_dir(a.out, base)
     all_specs = configs.pilot(base, seeds)
     keep = []
     for s in all_specs:
