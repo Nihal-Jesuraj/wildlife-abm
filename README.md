@@ -170,6 +170,9 @@ address; the default private visibility is enough for you. Over SSH use `ssh -L 
 (then the server can stay on `localhost`) and browse to http://localhost:8765. Streamlit bundles its front-end
 assets in the wheel, so the server needs no CDN access after the install.
 
+**Live app:** <https://wildlife-abm.streamlit.app> (Streamlit Community Cloud; it sleeps after a period of
+inactivity and wakes on the next visit).
+
 **Deploy on Streamlit Community Cloud.** Push the repository, then at
 [share.streamlit.io](https://share.streamlit.io) choose **Create app → Deploy a public app from GitHub**, pick
 `Nihal-Jesuraj/wildlife-abm`, branch `main`, main file `src/wildlife/viz/web.py`, and Python **3.12** under
