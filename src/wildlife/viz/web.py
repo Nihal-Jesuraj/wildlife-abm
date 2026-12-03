@@ -33,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CALIBRATED_JSON = REPO_ROOT / "experiments" / "calibrated_params.json"
 
 APP_TITLE = "Wildlife Conservation using MESA Agents"
-LIVE_INTERVAL_S = 0.15         # Streamlit fragment timer: about 6.7 frames/s while playing
+LIVE_INTERVAL_S = 0.22         # Streamlit fragment timer: ~4.5 frames/s while playing
 MAP_PX = terrain.SCALE * 40    # 1:1 standard size (360 px); Large = 2 * MAP_PX (720 px)
 MAP_SIZES = {"Standard (360 px)": MAP_PX, "Large (720 px)": MAP_PX * 2}
 CELL_MAX_PX = 430              # maximum height of the counters / series cards: nothing grows past a 720 px window
@@ -749,6 +749,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
 .wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
 [data-testid="stAppDeployButton"] {{ display: none !important; }}
+[data-stale="true"], [data-stale="true"] * {{ opacity: 1 !important; transition: none !important; }}
 @media (max-width: 900px) {{
   .wlf-kpis {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
   .wlf-legend {{ grid-template-columns: 1fr; }}
@@ -825,6 +826,7 @@ def _playback_controls(prefix: str, model, on_reset):
     if c1.button("❚❚ Pause" if playing else "▶ Play", key=f"{prefix}_play",
                  type="primary" if not playing else "secondary", use_container_width=True):
         st.session_state[f"{prefix}_playing"] = not playing
+        st.rerun()
     if c2.button("Step", key=f"{prefix}_step", disabled=not running, use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
         if running:
@@ -1054,8 +1056,7 @@ def _inspector_card(snap: state.Snapshot) -> None:
                 + '</div>', unsafe_allow_html=True)
 
 
-@st.fragment(run_every=LIVE_INTERVAL_S)
-def _live_fragment() -> None:
+def _render_live_body() -> None:
     model = st.session_state.live_model
     tb_play, tb_size, tb_trails = st.columns([2.55, 1.35, 1.0], gap="small", vertical_alignment="bottom")
     with tb_play:
@@ -1130,6 +1131,23 @@ def _live_fragment() -> None:
                 mime="text/csv",
                 key="live_download_csv",
             )
+
+
+@st.fragment
+def _live_fragment_idle() -> None:
+    _render_live_body()
+
+
+@st.fragment(run_every=LIVE_INTERVAL_S)
+def _live_fragment_running() -> None:
+    _render_live_body()
+
+
+def _live_fragment() -> None:
+    if st.session_state.get("live_playing", False):
+        _live_fragment_running()
+    else:
+        _live_fragment_idle()
 
 
 def _live_page() -> None:
