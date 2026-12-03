@@ -265,20 +265,20 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
         last_kill = "none yet"
         recent_50 = 0
 
-    def mini(label, value, sub, style=""):
+    def stat(label, value, sub, style=""):
         val_style = f' style="{style}"' if style else ""
-        return (f'<div class="wlf-mini"><div class="wlf-mini-label">{label}</div>'
-                f'<div class="wlf-mini-value"{val_style}>{value}</div><div class="wlf-mini-sub">{sub}</div></div>')
+        return (f'<div class="wlf-stat-col"><div class="wlf-stat-label">{label}</div>'
+                f'<div class="wlf-stat-value"{val_style}>{value}</div><div class="wlf-stat-sub">{sub}</div></div>')
 
     return (
         '<div class="wlf-activity">'
         f'<div class="wlf-act-head"><span>Spatial Coverage &amp; Poacher States</span><span class="wlf-sub">{mode_bits}</span></div>'
-        '<div class="wlf-minis">'
-        + mini("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park")
-        + mini("team coverage", visited, "cells visited")
-        + mini("evidence", len(snap.evidence), "items on the map")
-        + mini("last kill", last_kill, f"{recent_50} kills in last 50 ticks",
-               style=f"color:{COLOURS['kill']};font-size:13px")
+        '<div class="wlf-stat-row">'
+        + stat("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park")
+        + stat("team coverage", visited, "cells visited")
+        + stat("evidence", len(snap.evidence), "items on the map")
+        + stat("last kill", last_kill, f"{recent_50} kills in last 50 ticks",
+               style=f"color:{COLOURS['kill']};font-size:13.5px")
         + '</div></div>'
     )
 
@@ -304,36 +304,38 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         tile("Detections", "", c.detections, "#3f7f86"),
     ])
     state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon} — press Reset</span>' if done else "")
+    meta_items = (
+        f'<span>policy <b>{policy_label(params.policy)}</b></span>'
+        f'<span>learning <b>{"ON" if params.learning else "OFF"}</b></span>'
+        f'<span><b>{params.n_teams}</b> teams</span>'
+        f'<span>seed <b>{seed}</b></span>'
+        f'<span>p_detect <b>{params.p_detect:g}</b></span>'
+        f'<span>p_arrival <b>{params.p_arrival:g}</b></span>'
+        f'<span>max poachers <b>{params.max_poachers}</b></span>'
+        f'<span>tau <b>{params.tau:g}</b></span>'
+    )
     return (
         f'<div>'
         f'<div class="wlf-head"><div>'
         f'<span class="wlf-title">Simulation Telemetry</span> <span class="wlf-sub">Tick {c.tick} / {c.horizon} · {phase_title}</span>'
         f'</div><span class="wlf-pill" style="background:{phase_col}">{c.phase}</span>{state_note}</div>'
         f'<div class="wlf-progress"><div style="width:{pct:.1f}%;background:{phase_col}"></div></div>'
-        f'<div class="wlf-sub" style="margin:-2px 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
+        f'<div class="wlf-sub" style="margin:0 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
         f'<div class="wlf-kpis">{tiles}</div>'
-        f'<div class="wlf-chips">'
-        f'<span class="wlf-chip">policy <b>{policy_label(params.policy)}</b></span>'
-        f'<span class="wlf-chip">learning <b>{"ON" if params.learning else "OFF"}</b></span>'
-        f'<span class="wlf-chip"><b>{params.n_teams}</b> teams</span>'
-        f'<span class="wlf-chip">seed <b>{seed}</b></span>'
-        f'<span class="wlf-chip">p_detect <b>{params.p_detect:g}</b></span>'
-        f'<span class="wlf-chip">p_arrival <b>{params.p_arrival:g}</b></span>'
-        f'<span class="wlf-chip">max poachers <b>{params.max_poachers}</b></span>'
-        f'<span class="wlf-chip">tau <b>{params.tau:g}</b></span></div>'
+        f'<div class="wlf-meta-line">{meta_items}</div>'
         + (_activity_html(snap, hist) if snap is not None else "")
         + '<div class="wlf-read"><div class="wlf-read-title">Interpreting the Metrics</div><ul>'
           '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections enable ranger arrests.</li>'
           '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; occupancy tracks patrol coverage.</li>'
           '<li>Burn-in is wildlife-only. Ranger teams and poachers enter at tick B+1.</li>'
           '</ul></div>'
-        + '<div class="wlf-note" style="margin-top:6px">Sidebar parameter edits apply on <b>Reset</b>.</div></div>'
+        + '<div class="wlf-note" style="margin-top:5px">Sidebar parameter edits apply on <b>Reset</b>.</div></div>'
     )
 
 
 def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, int],
                           agent_key: str | None = None) -> str:
-    """Compact persistent telemetry readout for a selected cell or active agent."""
+    """Compact flat telemetry readout for a selected cell or active agent."""
     W, H = snap.width, snap.height
     cx, cy = min(max(int(cell_xy[0]), 0), W - 1), min(max(int(cell_xy[1]), 0), H - 1)
     agent_line = ""
@@ -372,9 +374,9 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
     k_val = int(snap.layers["kills"][cx, cy])
 
     def box(lbl, val, sub):
-        return (f'<div class="wlf-mini"><div class="wlf-mini-label">{lbl}</div>'
-                f'<div class="wlf-mini-value" style="font-size:14px">{val}</div>'
-                f'<div class="wlf-mini-sub">{sub}</div></div>')
+        return (f'<div class="wlf-stat-col"><div class="wlf-stat-label">{lbl}</div>'
+                f'<div class="wlf-stat-value" style="font-size:15px">{val}</div>'
+                f'<div class="wlf-stat-sub">{sub}</div></div>')
 
     return (
         f'<div class="wlf-inspector">'
@@ -382,7 +384,7 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
         f'<span class="wlf-title" style="font-size:13.5px">Cell &amp; Agent Inspector</span> '
         f'<span class="wlf-sub">Cell ({cx}, {cy}) · {land}</span></div></div>'
         f'{agent_line}'
-        f'<div class="wlf-minis">'
+        f'<div class="wlf-stat-row">'
         + box("Habitat H", f"{hab:.2f}", f"{n_ani} deer in cell")
         + box("Risk R", f"{r_val:.2f}", "poacher memory")
         + box("Threat T", f"{t_val:.2f}", "ranger hotspot")
@@ -590,7 +592,7 @@ APP_CSS = """
   --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
   --wlf-green: #3f6b3a; --wlf-green2: #5c8a4c; --wlf-gold: #b98a2e;
   --wlf-clay: #a9553a; --wlf-blue: #3d6f9e;
-  --wlf-shadow: 0 1px 4px rgba(60,45,25,.06);
+  --wlf-shadow: none;
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
@@ -607,32 +609,36 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .stButton > button[kind="primary"]:hover { background: var(--wlf-green2) !important; }
 .stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label { font-size: 12px !important; }
 .stCheckbox { margin-bottom: -8px; }
-.wlf-page-title { font-family: var(--wlf-serif) !important; font-size: 23px !important; font-weight: 700 !important;
-  line-height: 1.2 !important; color: var(--wlf-ink) !important; margin: 0 0 8px 0 !important; padding: 0 !important; }
-.wlf-sb-title { font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; line-height: 1.25;
+.wlf-page-title { font-family: var(--wlf-serif) !important; font-size: 30px !important; font-weight: 700 !important;
+  line-height: 1.15 !important; letter-spacing: -0.015em !important; color: var(--wlf-ink) !important;
+  margin: 2px 0 10px 0 !important; padding: 0 !important; }
+.wlf-sb-title { font-family: var(--wlf-serif); font-size: 16.5px; font-weight: 700; line-height: 1.25;
   color: var(--wlf-ink); margin: 0 0 8px 0; }
 .wlf-sb-sec { font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }
 .wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
-  padding: 11px 13px; height: auto; box-sizing: border-box; overflow: visible; }
-.wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
-.wlf-title { font-family: var(--wlf-serif); font-size: 15px; font-weight: 700; color: var(--wlf-ink); }
+  border: 1px solid var(--wlf-border); border-radius: 6px; box-shadow: var(--wlf-shadow);
+  padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }
+.wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+.wlf-title { font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }
 .wlf-sub { font-size: 11px; color: var(--wlf-muted); }
-.wlf-pill { color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.wlf-progress { height: 6px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 5px 0 5px; overflow: hidden; }
-.wlf-progress > div { height: 6px; border-radius: 999px; }
-.wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }
-.wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
-  border-radius: 6px; padding: 6px 8px; min-width: 0; }
-.wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
-  text-overflow: clip; line-height: 1.15; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
+.wlf-pill { color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.wlf-progress { height: 4px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }
+.wlf-progress > div { height: 4px; border-radius: 999px; }
+.wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--wlf-border); border-bottom: 1px solid var(--wlf-border);
+  padding: 7px 0 6px; margin-top: 2px; }
+.wlf-kpi { padding: 2px 10px 0 10px; min-width: 0; border-right: 1px solid var(--wlf-border); }
+.wlf-kpi:first-child { padding-left: 2px; }
+.wlf-kpi:last-child { border-right: none; padding-right: 2px; }
+.wlf-kpi-label { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+  text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
 .wlf-sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
-  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 3px; border-radius: 3px; }
-.wlf-kpi-value { font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.wlf-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
-.wlf-chip { font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
-  border-radius: 999px; padding: 2px 8px; }
-.wlf-chip b { color: var(--wlf-ink); }
+  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 45%, transparent); padding: 0 3px; border-radius: 3px; }
+.wlf-kpi-value { font-size: 23px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; }
+.wlf-meta-line { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 10.5px; color: var(--wlf-muted); }
+.wlf-meta-line span { position: relative; }
+.wlf-meta-line span:not(:last-child)::after { content: "·"; margin-left: 12px; opacity: .55; }
+.wlf-meta-line b { color: var(--wlf-ink); font-weight: 650; }
 .wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
 .wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
 .wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none; }
@@ -673,22 +679,23 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d9332b; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
 }
-.wlf-activity { margin-top: 11px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
+.wlf-activity { margin-top: 9px; border-top: 1px solid var(--wlf-border); padding-top: 8px; }
 .wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
-  font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wlf-ink); flex-wrap: wrap; }
+  font-size: 11px; font-weight: 700; letter-spacing: .01em; color: var(--wlf-ink); flex-wrap: wrap; }
 .wlf-mode { display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }
 .wlf-mode i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .wlf-mode b { color: var(--wlf-ink); }
-.wlf-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.wlf-mini { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 8px; min-width: 0; }
-.wlf-mini-label { font-size: 9.5px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; white-space: normal; line-height: 1.1; min-height: 20px; }
-.wlf-mini-value { font-size: 16px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.wlf-mini-sub { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; line-height: 1.1; }
-.wlf-inspector { margin-top: 6px; }
-.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
-  border-radius: 6px; padding: 4px 8px; margin-bottom: 6px; }
-.wlf-read { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
-.wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .02em; margin-bottom: 3px; }
+.wlf-stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px 0; }
+.wlf-stat-col { padding: 0 10px; min-width: 0; border-right: 1px solid var(--wlf-border); }
+.wlf-stat-col:first-child { padding-left: 2px; }
+.wlf-stat-col:last-child { border-right: none; padding-right: 2px; }
+.wlf-stat-label { font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }
+.wlf-stat-value { font-size: 16px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; }
+.wlf-stat-sub { font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }
+.wlf-inspector { margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--wlf-border); }
+.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); padding: 2px 0 5px; }
+.wlf-read { margin-top: 9px; border-top: 1px solid var(--wlf-border); padding-top: 7px; }
+.wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }
 .wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
 .wlf-read li { font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }
 .wlf-read b { color: var(--wlf-ink); }
@@ -701,13 +708,17 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-mapcard { display: inline-block; }
 .wlf-map { position: relative; background-color: #26452a; border-radius: 5px; overflow: hidden;
   box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.22); }
-.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }
-.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }
-.wlf-delta-lbl { font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
-.wlf-delta-val { font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--wlf-border); border-bottom: 1px solid var(--wlf-border);
+  padding: 5px 0; margin: 5px 0 8px; }
+.wlf-delta { padding: 0 10px; border-right: 1px solid var(--wlf-border); }
+.wlf-delta:first-child { padding-left: 2px; }
+.wlf-delta:last-child { border-right: none; padding-right: 2px; }
+.wlf-delta-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
+.wlf-delta-val { font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }
 [data-testid="stAppDeployButton"] { display: none !important; }
 @media (max-width: 900px) {
-  .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 0; }
   .wlf-legend { grid-template-columns: 1fr; }
 }
 """
@@ -967,9 +978,10 @@ def _live_sidebar() -> None:
 
 
 def _inspector_block(snap: state.Snapshot) -> None:
-    ic1, ic2 = st.columns([1.0, 1.35], gap="small")
+    ic1, ic2 = st.columns([1.05, 1.3], gap="small")
     with ic1:
-        insp_mode = st.radio("Inspect", ("Cell coordinates", "Active agent"), key="live_insp_mode", horizontal=True)
+        insp_mode = st.radio("Inspect", ("Cell coordinates", "Active agent"), key="live_insp_mode",
+                             horizontal=True, label_visibility="collapsed")
     cell_xy = (int(st.session_state.get("live_insp_x", snap.station[0])),
                int(st.session_state.get("live_insp_y", snap.station[1])))
     agent_key = None
