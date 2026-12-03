@@ -52,6 +52,19 @@ def _flat_to_xy(i: int, height: int) -> tuple[int, int]:
     return int(i // height), int(i % height)
 
 
+def _allowed_mask(p, team, ctx: PolicyContext) -> np.ndarray:
+    """Boolean (width, height) mask excluding cells within r_excl of other teams' targets."""
+    allowed = np.ones((p.width, p.height), dtype=bool)
+    if p.r_excl > 0:
+        for tx, ty in ctx.other_targets(team):
+            x0, x1 = max(0, tx - p.r_excl), min(p.width, tx + p.r_excl + 1)
+            y0, y1 = max(0, ty - p.r_excl), min(p.height, ty + p.r_excl + 1)
+            allowed[x0:x1, y0:y1] = False
+        if not allowed.any():
+            allowed[:] = True
+    return allowed
+
+
 class RandomPolicy(Policy):
     """(a) target uniform over all M cells."""
     name = "ran"
@@ -86,14 +99,7 @@ class HotspotPolicy(Policy):
     def choose(self, team, ctx):
         p = ctx.params
         T = ctx.threat
-        allowed = np.ones(T.shape, dtype=bool)
-        if p.r_excl > 0:
-            for tx, ty in ctx.other_targets(team):
-                x0, x1 = max(0, tx - p.r_excl), min(p.width, tx + p.r_excl + 1)
-                y0, y1 = max(0, ty - p.r_excl), min(p.height, ty + p.r_excl + 1)
-                allowed[x0:x1, y0:y1] = False
-            if not allowed.any():          # cannot happen with the stated ranges; keep it safe
-                allowed[:] = True
+        allowed = _allowed_mask(p, team, ctx)
         vals = np.where(allowed, T, -np.inf)
         idx = np.flatnonzero(vals.ravel() == vals.max())
         pick = idx[int(ctx.rng_ranger.integers(len(idx)))]
@@ -115,6 +121,10 @@ class AdaptiveRandomizedPolicy(Policy):
     def choose(self, team, ctx):
         p = ctx.params
         prob = self.probabilities(ctx.threat, ctx.last_visit, ctx.t, p.beta, p.Delta, p.tau)
+        if getattr(p, "ada_excl", False) and p.r_excl > 0:
+            masked = np.where(_allowed_mask(p, team, ctx).ravel(), prob, 0.0)
+            if masked.sum() > 0.0:
+                prob = masked
         cdf = np.cumsum(prob)
         u = ctx.rng_ranger.random() * cdf[-1]
         i = min(int(np.searchsorted(cdf, u, side="right")), prob.size - 1)
