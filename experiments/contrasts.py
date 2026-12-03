@@ -123,8 +123,11 @@ HYPOTHESES = {"C1": "H1", "C2": "H2", "C3": "H3", "C3'": "H3", "C4": "H4"}
 def all_contrasts(c: Cells) -> dict:
     """name -> (per-seed contrast, per-seed reference level for the relative effect)."""
     out = {}
-    out["C1"] = c1(c)
-    out["C2"] = c2(c)
+    for name, fn in (("C1", c1), ("C2", c2)):
+        try:
+            out[name] = fn(c)
+        except KeyError:
+            pass
     try:
         v, ref, name = c3(c)
         out[name] = (v, ref)
