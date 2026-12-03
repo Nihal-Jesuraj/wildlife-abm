@@ -87,13 +87,15 @@ class Poacher(CellAgent):
         nb = m.neigh[x][y]
         lam = p.lam_eff
         d_here = chebyshev((x, y), target) if target is not None else 0
-        weights = []
-        for c in nb:
-            g = 1.0
-            if target is not None and chebyshev(c, target) < d_here:
-                g = p.pull
-            weights.append(math.exp(-lam * m.risk[c]) * g)
+        gs = [p.pull if (target is not None and chebyshev(c, target) < d_here) else 1.0 for c in nb]
+        weights = [math.exp(-lam * m.risk[c]) * g for c, g in zip(nb, gs)]
         total = sum(weights)
+        if total <= 0.0:
+            # Extreme risk * lam underflowed all neighbours to 0: shift in log space so weights stay uniform/ordered.
+            log_w = [-lam * m.risk[c] for c in nb]
+            max_lw = max(log_w)
+            weights = [math.exp(lw - max_lw) * g for lw, g in zip(log_w, gs)]
+            total = sum(weights)
         u = rng.random() * total
         acc = 0.0
         pick = nb[-1]
@@ -118,7 +120,7 @@ class Poacher(CellAgent):
                 victim = near[int(rng.random() * len(near))]
                 m.kill_animal(victim)
                 self.k += 1
-                m.evidence.append((x, y))
+                m.add_evidence(x, y)
         self.mode = SEARCH
 
     def _flee(self):
@@ -182,11 +184,18 @@ class RangerTeam(CellAgent):
             else:
                 poacher.mode = FLEE
         if m.evidence:
+            ticks = getattr(m, "_evidence_ticks", None)
+            use_ticks = ticks is not None and len(ticks) == len(m.evidence)
             remaining = []
-            for item in m.evidence:
+            remaining_ticks = []
+            for idx_item, item in enumerate(m.evidence):
                 if chebyshev(pos, item) <= p.r_detect:      # found with probability 1 [A]
                     deposit(m.threat, item[0], item[1], p.r_dep)
                     m.evidence_found += 1
                 else:
                     remaining.append(item)
+                    if use_ticks:
+                        remaining_ticks.append(ticks[idx_item])
             m.evidence = remaining
+            if ticks is not None:
+                m._evidence_ticks = remaining_ticks
