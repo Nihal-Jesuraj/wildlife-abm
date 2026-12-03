@@ -56,16 +56,53 @@ class Params:
     Delta: int = 100                     # recency saturation, ticks (50-200)
     tau: float = 1.0                     # softmax temperature of the adaptive policy (0.25-4)
 
-    # --- Switches -----------------------------------------------------------------
+    # --- Switches & optional extensions -------------------------------------------
     learning: bool = True                # poacher learning ON/OFF (OFF forces lambda = 0)
+    evidence_ttl: int | None = None      # optional kill-evidence expiry in ticks (None = no expiry)
+    ada_excl: bool = False               # optional r_excl team exclusion for adaptive policy
 
     def __post_init__(self):
         if self.policy not in POLICIES:
             raise ValueError(f"policy must be one of {POLICIES}, got {self.policy!r}")
-        if not self.r > self.d:
-            raise ValueError("need r > d for a viable animal population")
-        if self.tau <= 0:
-            raise ValueError("tau must be > 0")
+        if not isinstance(self.learning, bool):
+            raise TypeError(f"learning must be bool, got {type(self.learning).__name__}")
+        if not isinstance(self.ada_excl, bool):
+            raise TypeError(f"ada_excl must be bool, got {type(self.ada_excl).__name__}")
+        if self.width < 1 or self.height < 1:
+            raise ValueError("width and height must be >= 1")
+        sx, sy = self.station
+        if not (0 <= sx < self.width and 0 <= sy < self.height):
+            raise ValueError(f"station {self.station!r} out of bounds for {self.width}x{self.height}")
+        if not self.entry_points:
+            raise ValueError("entry_points must not be empty")
+        for ex, ey in self.entry_points:
+            if not (0 <= ex < self.width and 0 <= ey < self.height):
+                raise ValueError(f"entry point {(ex, ey)!r} out of bounds for {self.width}x{self.height}")
+        if self.B < 0 or self.T < 1:
+            raise ValueError("need B >= 0 and T >= 1")
+        if self.N0 < 0 or self.K <= 0:
+            raise ValueError("need N0 >= 0 and K > 0")
+        if self.d < 0 or not self.r > self.d:
+            raise ValueError("need r > d >= 0 for a viable animal population")
+        for name in ("p_bias", "p_arrival", "p_kill", "p_detect", "p_arrest", "delta_R", "delta_T"):
+            val = getattr(self, name)
+            if not (0.0 <= val <= 1.0):
+                raise ValueError(f"{name} must be in [0, 1], got {val!r}")
+        for name in ("n_teams", "max_poachers", "quota", "r_see", "r_dep", "r_detect", "r_arrest", "r_excl"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be >= 0, got {getattr(self, name)!r}")
+        for name in ("t_hunt", "t_max", "Delta"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be >= 1, got {getattr(self, name)!r}")
+        for name in ("sigma", "tau"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be > 0, got {getattr(self, name)!r}")
+        for name in ("pull", "lam", "beta"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be >= 0, got {getattr(self, name)!r}")
+        if self.evidence_ttl is not None:
+            if isinstance(self.evidence_ttl, bool) or not isinstance(self.evidence_ttl, int) or self.evidence_ttl < 1:
+                raise ValueError(f"evidence_ttl must be None or int >= 1, got {self.evidence_ttl!r}")
 
     @property
     def lam_eff(self) -> float:
