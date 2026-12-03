@@ -175,10 +175,42 @@ def _reset_compare() -> None:
     st.session_state.cmp_model = CompareModel(**_config())
 
 
+def _apply_query_params() -> None:
+    qp = st.query_params
+    d = web.default_controls()
+
+    def text(key):
+        v = qp.get(key)
+        return None if v is None else str(v).strip()
+
+    for qp_key, state_key in (("policy_a", "cmp_policy_a"), ("policy_b", "cmp_policy_b")):
+        pol = text(qp_key)
+        if pol in web.POLICIES:
+            st.session_state[state_key] = pol
+    seed = text("seed")
+    if seed is not None:
+        st.session_state["cmp_seed"] = web.coerce_seed(seed, default=st.session_state["cmp_seed"])
+    learning = text("learning")
+    if learning is not None:
+        st.session_state["cmp_learning"] = learning.lower() in ("1", "true", "yes", "on")
+    for key, lo, hi, cast in (("n_teams", 0, max(6, int(d["n_teams"])), int), ("p_detect", 0.0, 1.0, float),
+                              ("p_arrival", 0.0, 0.2, float), ("max_poachers", 1, max(10, int(d["max_poachers"])), int),
+                              ("tau", 0.25, 4.0, float), ("ticks", 1, 25, int)):
+        raw = text(key)
+        if raw is None:
+            continue
+        try:
+            value = cast(float(raw)) if cast is int else cast(raw)
+        except (TypeError, ValueError):
+            continue
+        st.session_state[f"cmp_{key}"] = min(max(value, lo), hi)
+
+
 def _init_compare() -> None:
     for key, value in _defaults().items():
         web._default_state(key, value)
     if "cmp_model" not in st.session_state:
+        _apply_query_params()
         _reset_compare()
     web._default_state("cmp_playing", False)
     web._overlay_flags("cmp")
@@ -191,7 +223,8 @@ def _sidebar() -> None:
         st.markdown('<div class="wlf-sb-sec">Paired Patrol Policies</div>', unsafe_allow_html=True)
         st.selectbox("Policy A (blue)", list(web.POLICIES), format_func=web.policy_label, key="cmp_policy_a")
         st.selectbox("Policy B (orange)", list(web.POLICIES), format_func=web.policy_label, key="cmp_policy_b")
-        st.checkbox("Poacher learning ON", key="cmp_learning")
+        st.checkbox(f"Poacher learning ON (λ = {web.build_params(web.BASE_OVERRIDES).lam:g}; OFF = 0)",
+                    key="cmp_learning")
         st.slider("Adaptive exploration temperature (τ)", 0.25, 4.0, step=0.25, key="cmp_tau")
 
         st.markdown('<div class="wlf-sb-sec">Shared Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
