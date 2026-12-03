@@ -45,6 +45,8 @@ def confirmatory_table(cells: Cells) -> pd.DataFrame:
     rows = []
     for name, (v, ref) in all_contrasts(cells).items():
         n = len(v)
+        if n < 2:
+            continue
         m, lo95, hi95 = t_interval(v)
         _, lob, hib = t_interval(v, bonferroni=True)
         blo, bhi = bootstrap_interval(v, bonferroni=True)
@@ -56,14 +58,17 @@ def confirmatory_table(cells: Cells) -> pd.DataFrame:
             final = "inconclusive (t-interval and bootstrap disagree on excluding 0)"
         else:
             final = v_t
+        sd = float(np.std(v, ddof=1))
+        ref_mean = float(np.mean(ref))
         rows.append({
             "hypothesis": HYPOTHESES[name], "contrast": name,
             "predicted": "< 0" if sign < 0 else "> 0", "n": n,
-            "mean diff (animals)": m, "sd": float(np.std(v, ddof=1)),
+            "mean diff (animals)": m, "sd": sd,
             "95% lo": lo95, "95% hi": hi95,
             "Bonf lo": lob, "Bonf hi": hib, "boot Bonf lo": blo, "boot Bonf hi": bhi,
-            "relative effect": m / float(np.mean(ref)), "rel 95% boot lo": rlo, "rel 95% boot hi": rhi,
-            "d_z": m / float(np.std(v, ddof=1)), "skew": skewness(v), "verdict": final,
+            "relative effect": (m / ref_mean) if ref_mean != 0 else float("nan"),
+            "rel 95% boot lo": rlo, "rel 95% boot hi": rhi,
+            "d_z": (m / sd) if sd > 0 else float("nan"), "skew": skewness(v), "verdict": final,
         })
     return pd.DataFrame(rows)
 
@@ -93,6 +98,8 @@ def exploratory_table(cells: Cells) -> pd.DataFrame:
         if cells.has(pol, "ON") and cells.has(pol, "OFF"):
             a, b = cells.get(pol, "ON"), cells.get(pol, "OFF")
             idx = a.index.intersection(b.index)
+            if len(idx) < 2:
+                continue
             m, lo, hi = t_interval((a.loc[idx] - b.loc[idx]).to_numpy())
             rows.append({"contrast": f"P({pol},ON) - P({pol},OFF)", "mean": m, "95% lo": lo, "95% hi": hi,
                          "n": len(idx)})
@@ -108,8 +115,11 @@ def crn_diagnostic(cells: Cells) -> pd.DataFrame:
                 if cells.has(a, L) and cells.has(b, L):
                     x, y = cells.get(a, L), cells.get(b, L)
                     idx = x.index.intersection(y.index)
-                    rows.append({"learning": L, "pair": f"{a} vs {b}",
-                                 "corr(P)": float(np.corrcoef(x.loc[idx], y.loc[idx])[0, 1])})
+                    if len(idx) < 2:
+                        continue
+                    xv, yv = x.loc[idx].to_numpy(dtype=float), y.loc[idx].to_numpy(dtype=float)
+                    corr = float(np.corrcoef(xv, yv)[0, 1]) if (xv.std() > 0 and yv.std() > 0) else float("nan")
+                    rows.append({"learning": L, "pair": f"{a} vs {b}", "corr(P)": corr})
     return pd.DataFrame(rows)
 
 
@@ -127,13 +137,14 @@ def sensitivity(df: pd.DataFrame, base: dict):
         sub["cell"] = sub["cell"].str.split("__", n=1).str[1]
         settings.append((par, val, sub))
     rows, tornado, default_sign = [], [], {}
-    ada_default = Cells(e1).get("ada", "ON") if not e1.empty else None
+    ada_default = Cells(e1).get("ada", "ON") if not e1.empty and Cells(e1).has("ada", "ON") else None
     for par, val, sub in settings:
         c = Cells(sub)
+        cons = all_contrasts(c)
         row = {"parameter": par, "value": val}
-        for name, fn in (("C1", "c1"), ("C2", "c2")):
+        for name in ("C1", "C2"):
             try:
-                v, _ = all_contrasts(c)[name]
+                v, _ = cons[name]
                 m, lo, hi = t_interval(v)
                 row[name] = m; row[f"{name} lo"] = lo; row[f"{name} hi"] = hi
                 if par == "default":
@@ -148,11 +159,11 @@ def sensitivity(df: pd.DataFrame, base: dict):
         if par != "default" and c.has("ada", "ON") and ada_default is not None:
             a = c.get("ada", "ON")
             idx = a.index.intersection(ada_default.index)
-            d = (a.loc[idx] - ada_default.loc[idx]).to_numpy()
-            m, lo, hi = t_interval(d)
-            tornado.append({"parameter": par, "value": val, "dP ada ON": m, "lo": lo, "hi": hi})
+            if len(idx) >= 2:
+                d = (a.loc[idx] - ada_default.loc[idx]).to_numpy()
+                m, lo, hi = t_interval(d)
+                tornado.append({"parameter": par, "value": val, "dP ada ON": m, "lo": lo, "hi": hi})
     return pd.DataFrame(rows), pd.DataFrame(tornado)
-
 
 
 # ----------------------------------------------------------------------------- pattern checks (Q1-Q6)
@@ -174,7 +185,7 @@ def pattern_checks(df: pd.DataFrame, results: Path, cells: Cells) -> pd.DataFram
         add("Q1", "mean P falls as teams increase", ", ".join(f"n={n}: {v:.1f}" for n, v in zip(levels, pb)),
             all(b < a for a, b in zip(pb, pb[1:])))
     # Q2: zero rangers gives the largest P (needs a zero-ranger cell; produced in the calibration stage)
-    if (df.cell == "zero_rangers").any():
+    if (df.cell == "zero_rangers").any() and all(cells.has(p, "ON") for p in configs.POLICIES):
         z = df[df.cell == "zero_rangers"]["P"].mean()
         mx = max(cells.get(p, "ON").mean() for p in configs.POLICIES)
         add("Q2", "zero-ranger P exceeds every policy's P", f"zero {z:.1f} vs max policy {mx:.1f}", z > mx)
@@ -191,15 +202,19 @@ def pattern_checks(df: pd.DataFrame, results: Path, cells: Cells) -> pd.DataFram
                 lo > mid > hi)
     # Q4: animals and kills concentrate near habitat hotspots (correlation of maps, E1 runs)
     cors_k, cors_a = [], []
-    for f in sorted((results / "E1").glob("*_ON__s*.npz")):
+    e1_dir = results / "E1"
+    for f in sorted(e1_dir.glob("*_ON__s*.npz")) if e1_dir.exists() else []:
         z = np.load(f)
         if "kill_map" not in z.files:
             continue
         H = z["H"].ravel()
+        if H.std() == 0:
+            continue
         if z["kill_map"].sum() > 0:
             cors_k.append(np.corrcoef(H, z["kill_map"].ravel())[0, 1])
-        cors_a.append(np.corrcoef(H, z["animals_end"].ravel())[0, 1])
-    if cors_k:
+        if z["animals_end"].sum() > 0:
+            cors_a.append(np.corrcoef(H, z["animals_end"].ravel())[0, 1])
+    if cors_k and cors_a:
         add("Q4", f"kills and animals correlate with habitat H (r > {Q4_MIN_CORR}) [A threshold]",
             f"kills r = {np.mean(cors_k):.2f}, animals r = {np.mean(cors_a):.2f} ({len(cors_k)} runs)",
             bool(np.mean(cors_k) > Q4_MIN_CORR and np.mean(cors_a) > Q4_MIN_CORR))
@@ -212,12 +227,16 @@ def pattern_checks(df: pd.DataFrame, results: Path, cells: Cells) -> pd.DataFram
         "see fig_maps_seed0.png (poacher risk map R, fixed-route panel)", None)
     return pd.DataFrame(rows)
 
+
 # ----------------------------------------------------------------------------- figures
 def fig_e1(cells, out):
+    has_any = any(cells.has(pol, L) and len(cells.get(pol, L)) >= 2 for L in ("OFF", "ON") for pol in configs.POLICIES)
+    if not has_any:
+        return
     fig, ax = plt.subplots(figsize=(6, 3.6))
     for k, L in enumerate(("OFF", "ON")):
         for i, pol in enumerate(configs.POLICIES):
-            if cells.has(pol, L):
+            if cells.has(pol, L) and len(cells.get(pol, L)) >= 2:
                 v = cells.get(pol, L).to_numpy(dtype=float)
                 m, lo, hi = t_interval(v)
                 ax.errorbar(i + (k - 0.5) * 0.18, m, yerr=[[m - lo], [hi - m]], fmt="o" if L == "ON" else "s",
@@ -243,9 +262,8 @@ def fig_e2(cells, out):
     fig.tight_layout(); fig.savefig(out / "fig_E2_teams.png", dpi=150); plt.close(fig)
 
 
-def fig_e3(cells, out, df):
+def fig_e3(cells, out):
     taus = [0.25, 1.0, 4.0]
-    names = {0.25: ("ada", 0.25), 4.0: ("ada", 4.0)}
     ys, errs = [], []
     for tau in taus:
         kw = {"tau": tau} if tau != 1.0 else {}
@@ -253,6 +271,8 @@ def fig_e3(cells, out, df):
             return
         a, b = cells.get("ada", "ON", **kw), cells.get("ada", "OFF", **kw)
         idx = a.index.intersection(b.index)
+        if len(idx) < 2:
+            return
         m, lo, hi = t_interval((a.loc[idx] - b.loc[idx]).to_numpy())
         ys.append(m); errs.append([m - lo, hi - m])
     fig, ax = plt.subplots(figsize=(5, 3.4))
@@ -265,6 +285,8 @@ def fig_e3(cells, out, df):
 
 
 def fig_forest(conf, out):
+    if conf.empty:
+        return
     fig, ax = plt.subplots(figsize=(6, 2.8))
     for i, r in conf.reset_index(drop=True).iterrows():
         ax.errorbar(r["mean diff (animals)"], i, xerr=[[r["mean diff (animals)"] - r["Bonf lo"]],
@@ -277,6 +299,8 @@ def fig_forest(conf, out):
 
 def fig_qq(cells, out):
     cons = all_contrasts(cells)
+    if not cons:
+        return
     fig, axes = plt.subplots(1, len(cons), figsize=(3 * len(cons), 3))
     axes = np.atleast_1d(axes)
     nd = NormalDist()
@@ -308,7 +332,7 @@ def fig_maps(results: Path, out: Path, seed: int = 0):
     plt.close(fig)
 
 
-def fig_traj(results: Path, out: Path, df: pd.DataFrame):
+def fig_traj(results: Path, out: Path, base: dict | None = None):
     fig, ax = plt.subplots(figsize=(7, 3.6))
     any_ = False
     for cell, col, lab in [("B0", "k", "no poachers (B0)")] + [(f"{p}_ON", COLORS[p], POL_LABEL[p])
@@ -320,7 +344,8 @@ def fig_traj(results: Path, out: Path, df: pd.DataFrame):
         N = np.array([np.load(f)["N"] for f in files], dtype=float)
         ax.plot(N.mean(axis=0), color=col, label=lab, lw=1.2); any_ = True
     if any_:
-        ax.axvline(configs.build_params({}).B if hasattr(configs, "build_params") else 100, color="grey", ls=":")
+        burn_in = configs.build_params(base or {}).B if hasattr(configs, "build_params") else 100
+        ax.axvline(burn_in, color="grey", ls=":")
         ax.set_xlabel("tick"); ax.set_ylabel("animals (mean over seeds)"); ax.legend(fontsize=8)
         fig.tight_layout(); fig.savefig(out / "fig_population.png", dpi=150)
     plt.close(fig)
@@ -356,11 +381,14 @@ def main(argv=None):
 
     cells = Cells(df[df.exp.isin(["E1", "E2", "E3"])])
     conf = confirmatory_table(cells)
-    save_table(conf, out, "confirmatory_contrasts", "Confirmatory family (C1-C4, Bonferroni m = 4)", md,
-               "Decision rule: Bonferroni 95% t-interval excludes 0 in the predicted direction = supported; "
-               "opposite = contradicted; else inconclusive. The bootstrap is the pre-declared robustness check.")
-    save_table(cell_summary(df), out, "cell_summary", "Cell summaries (exploratory; rho = N_last200 / paired B0)", md,
-               "Arrests (A) are not a protection measure; read them next to P.")
+    if not conf.empty:
+        save_table(conf, out, "confirmatory_contrasts", "Confirmatory family (C1-C4, Bonferroni m = 4)", md,
+                   "Decision rule: Bonferroni 95% t-interval excludes 0 in the predicted direction = supported; "
+                   "opposite = contradicted; else inconclusive. The bootstrap is the pre-declared robustness check.")
+    summary_df = cell_summary(df)
+    if not summary_df.empty:
+        save_table(summary_df, out, "cell_summary", "Cell summaries (exploratory; rho = N_last200 / paired B0)", md,
+                   "Arrests (A) are not a protection measure; read them next to P.")
     expl = exploratory_table(cells)
     if not expl.empty:
         save_table(expl, out, "exploratory_learning_effects", "Exploratory: learning effect per policy (unadjusted 95%)", md)
@@ -374,7 +402,7 @@ def main(argv=None):
             x = a1[a1.cell == f"hot_{L}_rexcl0"].set_index("seed")["P"]
             y = df[(df.exp == "E1") & (df.cell == f"hot_{L}")].set_index("seed")["P"]
             idx = x.index.intersection(y.index)
-            if len(idx):
+            if len(idx) >= 2:
                 m, lo, hi = t_interval((x.loc[idx] - y.loc[idx]).to_numpy())
                 rows.append({"learning": L, "P(r_excl=0) - P(r_excl=4)": m, "95% lo": lo, "95% hi": hi, "n": len(idx)})
         if rows:
@@ -389,10 +417,11 @@ def main(argv=None):
                    "Fragile = point estimate of C1 or C2 changes sign relative to the default setting; with 20 seeds "
                    "a sign change inside the interval is a warning, not a refutation. Supports direction and ranking "
                    "only, not parameter importance, interactions or structural robustness.")
-        tor.to_csv(out / "sensitivity_tornado.csv", index=False)
+        if tor is not None and not tor.empty:
+            tor.to_csv(out / "sensitivity_tornado.csv", index=False)
 
-    fig_e1(cells, out); fig_e2(cells, out); fig_e3(cells, out, df); fig_forest(conf, out)
-    fig_qq(cells, out); fig_maps(results, out); fig_traj(results, out, df); fig_tornado(tor, out)
+    fig_e1(cells, out); fig_e2(cells, out); fig_e3(cells, out); fig_forest(conf, out)
+    fig_qq(cells, out); fig_maps(results, out); fig_traj(results, out, base=base); fig_tornado(tor, out)
     (out / "results.md").write_text("\n".join(md))
     print((out / "results.md").read_text())
     print(f"\nwrote tables and figures to {out}")
