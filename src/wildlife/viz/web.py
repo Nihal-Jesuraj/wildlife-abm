@@ -431,10 +431,9 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     out = [f'<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px;max-height:{CELL_MAX_PX}px;overflow:hidden">',
            '<div class="wlf-head" style="margin-bottom:4px"><div>'
            '<span class="wlf-title">Ecological &amp; Enforcement Trajectories</span> '
-           f'<span class="wlf-sub">independent y-axes · burn-in shaded (ticks 1–{B})</span></div></div>',
-           f'<div style="position:relative;height:16px;{margin}">'
-           f'<span style="position:absolute;right:{100 - bpct:.2f}%;padding-right:4px;opacity:.75;white-space:nowrap">burn-in</span>'
-           f'<span style="position:absolute;left:{bpct:.2f}%;padding-left:4px;opacity:.75;white-space:nowrap">evaluation (from tick B+1 = {B + 1})</span></div>']
+           f'<span class="wlf-sub">independent y-axes · shaded: burn-in (1–{B}) · dashed: evaluation starts (B+1 = {B + 1})</span></div></div>',
+           f'<div style="position:relative;height:15px;{margin}">'
+           f'<span style="position:absolute;left:{min(bpct, 72.0):.2f}%;padding-left:4px;opacity:.8;white-space:nowrap">▾ tick {B + 1} (evaluation)</span></div>']
     for name in state.SERIES:
         ymax = _y_max(name, hists, p)
         svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="currentColor" opacity=".08"/>',
@@ -485,7 +484,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
 
 # ------------------------------------------------------------------------------------ masthead / map header / compass
 def masthead_html(badge: str = "", subtitle: str = "") -> str:
-    return f'<h1 class="wlf-page-title">{APP_TITLE}</h1>'
+    return f'<div id="wlf-top"></div><h1 class="wlf-page-title">{APP_TITLE}</h1>'
 
 
 def _map_header(model) -> str:
@@ -619,6 +618,8 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .stButton > button {{ border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
   background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }}
 .stButton > button:hover {{ border-color: var(--wlf-forest) !important; color: var(--wlf-forest) !important; }}
+.stButton > button {{ min-height: 40px !important; }}
+:where(button, input, [role="radio"], [role="checkbox"], [role="combobox"]):focus-visible {{ outline: 3px solid var(--wlf-gold) !important; outline-offset: 2px !important; }}
 .stButton > button[kind="primary"] {{ background: var(--wlf-forest) !important; color: #fff !important; border-color: var(--wlf-forest) !important; }}
 .stButton > button[kind="primary"]:hover {{ background: var(--wlf-meadow) !important; }}
 .stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label {{ font-size: 12px !important; }}
@@ -710,6 +711,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-inspector {{ margin-top: 2px; }}
 .wlf-insp-agent {{ font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
   border-left: 3px solid var(--wlf-team); border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; }}
+.wlf-inspector code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
+  color: var(--wlf-ink) !important; background: var(--wlf-bg) !important;
+  border: 1px solid var(--wlf-border); border-radius: 4px; padding: 0 4px; }}
 .wlf-read {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }}
 .wlf-read-title {{ font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }}
 .wlf-read ul {{ margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }}
@@ -826,8 +830,7 @@ def _playback_controls(prefix: str, model, on_reset):
         st.session_state[f"{prefix}_playing"] = False
         on_reset()
         st.rerun(scope="app")
-    st.caption(f"Tick {getattr(model, 'steps', 0)} / {horizon} · {policy_label(getattr(model.params, 'policy', ''))} · "
-               f"seed {getattr(model, 'seed', 0)} · parameter changes apply on Reset")
+
     return model
 
 
@@ -993,7 +996,7 @@ def _live_sidebar() -> None:
 
 
 def _inspector_card(snap: state.Snapshot) -> None:
-    ic1, ic2 = st.columns([1.05, 1.3], gap="small")
+    ic1, ic2 = st.columns([1.25, 1.15], gap="small", vertical_alignment="center")
     with ic1:
         insp_mode = st.radio("Inspect", ("Cell coordinates", "Active agent"), key="live_insp_mode",
                              horizontal=True, label_visibility="collapsed")
@@ -1045,7 +1048,7 @@ def _live_fragment() -> None:
     _advance(model, "live")
     trails = _record_trails("live", model)
 
-    bar1, bar2 = st.columns([1.3, 1.0], gap="small")
+    bar1, bar2, _ = st.columns([1.35, 1.05, 2.2], gap="small", vertical_alignment="bottom")
     with bar1:
         st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
     with bar2:
@@ -1085,7 +1088,8 @@ def _live_fragment() -> None:
         [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
     st.markdown('<div id="map-key" class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
                 '<div class="wlf-head"><div><span class="wlf-title">Map Key &amp; Symbology</span> '
-                '<span class="wlf-sub">2× pixel-art terrain sprites &amp; WCAG-verified markers</span></div></div>'
+                '<span class="wlf-sub">2× pixel-art terrain sprites &amp; WCAG-verified markers</span></div>'
+                '<a href="#wlf-top" class="wlf-jump-link" style="margin-left:auto">↑ Back to map</a></div>'
                 + legend_html(flags)
                 + '</div>', unsafe_allow_html=True)
     with st.expander("Model Mechanics & Calibrated Defaults", expanded=False):
