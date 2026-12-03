@@ -221,9 +221,10 @@ def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int 
     uri = terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0))
     cls = terrain_cls or terrain_class(uri)
     header = title or _map_header(model)
-    return (f'<div class="wlf-mapcard" title="" style="width:{size_px}px;max-width:100%">'
+    dim = f"min({size_px}px, 100%, calc(100vh - 132px))" if size_px >= 720 else f"min({size_px}px, 100%)"
+    return (f'<div class="wlf-mapcard" title="" style="width:{dim};max-width:100%">'
             f'{header}'
-            f'<div class="wlf-map {cls}" title="" style="width:{size_px}px;height:{size_px}px;max-width:100%;aspect-ratio:1/1">'
+            f'<div class="wlf-map {cls}" title="" style="width:100%;aspect-ratio:1/1">'
             f'{render_dynamic_html(state.snapshot(model), flags, trails=trails, extra_svg=extra_svg)}</div></div>')
 
 
@@ -610,6 +611,7 @@ APP_CSS = f"""
 }}
 html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }}
 [data-testid="stHeader"] {{ background: transparent !important; }}
+[data-testid="stMainBlockContainer"], .block-container {{ padding-top: 1.1rem !important; padding-bottom: 1.25rem !important; max-width: 100% !important; }}
 [data-testid="stSidebar"] {{ background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }}
 [data-testid="stSidebar"] * {{ color: var(--wlf-ink); }}
 [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{ font-family: var(--wlf-serif); }}
@@ -624,9 +626,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .stButton > button[kind="primary"]:hover {{ background: var(--wlf-meadow) !important; }}
 .stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label {{ font-size: 12px !important; }}
 .stCheckbox {{ margin-bottom: -8px; }}
-.wlf-page-title {{ font-family: var(--wlf-serif) !important; font-size: 30px !important; font-weight: 700 !important;
+.wlf-page-title {{ font-family: var(--wlf-serif) !important; font-size: 27px !important; font-weight: 700 !important;
   line-height: 1.15 !important; letter-spacing: -0.015em !important; color: var(--wlf-ink) !important;
-  margin: 2px 0 10px 0 !important; padding: 0 !important; }}
+  margin: 0 0 6px 0 !important; padding: 0 !important; }}
 .wlf-sb-title {{ font-family: var(--wlf-serif); font-size: 16.5px; font-weight: 700; line-height: 1.25;
   color: var(--wlf-ink); margin: 0 0 8px 0; }}
 .wlf-sb-sec {{ font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }}
@@ -639,9 +641,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-pill {{ color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
 .wlf-progress {{ height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }}
 .wlf-progress > div {{ height: 5px; border-radius: 999px; }}
-.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }}
+.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 2px; }}
 .wlf-kpi {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-forest);
-  border-radius: 7px; padding: 6px 8px; min-width: 0; }}
+  border-radius: 7px; padding: 5px 6px; min-width: 0; }}
 .wlf-kpi-label {{ font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
   text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }}
 .wlf-sym {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
@@ -1044,15 +1046,16 @@ def _inspector_card(snap: state.Snapshot) -> None:
 @st.fragment(run_every=LIVE_INTERVAL_S)
 def _live_fragment() -> None:
     model = st.session_state.live_model
-    model = _playback_controls("live", model, _reset_live)
+    tb_play, tb_size, tb_trails = st.columns([2.55, 1.35, 1.0], gap="small", vertical_alignment="bottom")
+    with tb_play:
+        model = _playback_controls("live", model, _reset_live)
+    with tb_size:
+        st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
+    with tb_trails:
+        st.checkbox("Show ranger patrol trails", key="live_show_trails")
+
     _advance(model, "live")
     trails = _record_trails("live", model)
-
-    bar1, bar2, _ = st.columns([1.35, 1.05, 2.2], gap="small", vertical_alignment="bottom")
-    with bar1:
-        st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
-    with bar2:
-        st.checkbox("Show ranger patrol trails", key="live_show_trails")
 
     size_px = MAP_SIZES.get(st.session_state.get("live_map_size", "Standard (360 px)"), MAP_PX)
     active_trails = trails if st.session_state.get("live_show_trails", False) else None
@@ -1069,11 +1072,17 @@ def _live_fragment() -> None:
         return flags_now
 
     if size_px >= 720:
-        flags = render_map_block()
-        st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_counters_html(
-            state.counters(model), model.params, model.seed, snap, hist) + '</div>',
-            unsafe_allow_html=True)
-        _inspector_card(snap)
+        left, right = st.columns([1.42, 1.0], gap="medium")
+        with left:
+            flags = render_map_block()
+        with right:
+            st.markdown('<div class="wlf-card" title="">' + render_counters_html(
+                state.counters(model), model.params, model.seed, snap, hist) + '</div>',
+                unsafe_allow_html=True)
+            _inspector_card(snap)
+            st.markdown('<div class="wlf-card" title="" style="margin-top:8px">' + render_series_html(
+                [("", hist, None)], model.params, panel_h=54, gap=5) + '</div>',
+                unsafe_allow_html=True)
     else:
         left, right = st.columns([1.08, 1.22], gap="medium")
         with left:
@@ -1084,8 +1093,8 @@ def _live_fragment() -> None:
                 unsafe_allow_html=True)
             _inspector_card(snap)
 
-    st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
-        [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
+            [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
     st.markdown('<div id="map-key" class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
                 '<div class="wlf-head"><div><span class="wlf-title">Map Key &amp; Symbology</span> '
                 '<span class="wlf-sub">2× pixel-art terrain sprites &amp; WCAG-verified markers</span></div>'
