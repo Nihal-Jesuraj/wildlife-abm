@@ -1,0 +1,4 @@
+# Streamlit Community Cloud installs this file from the repository root.
+# It is the tested viz lock (Python 3.12, Streamlit 1.68.0) plus the local package.
+-r requirements-viz.lock
+-e .

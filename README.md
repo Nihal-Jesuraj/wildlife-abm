@@ -170,7 +170,14 @@ address; the default private visibility is enough for you. Over SSH use `ssh -L 
 (then the server can stay on `localhost`) and browse to http://localhost:8765. Streamlit bundles its front-end
 assets in the wheel, so the server needs no CDN access after the install.
 
-**Deploy.** The app is a normal Streamlit server, so any container host will run it:
+**Deploy on Streamlit Community Cloud.** Push the repository, then at
+[share.streamlit.io](https://share.streamlit.io) choose **Create app → Deploy a public app from GitHub**, pick
+`Nihal-Jesuraj/wildlife-abm`, branch `main`, main file `src/wildlife/viz/web.py`, and Python **3.12** under
+*Advanced settings*. The root `requirements.txt` installs the tested viz lock and the local package
+(`-r requirements-viz.lock` plus `-e .`), so there is nothing else to configure. The app is served at
+`https://<app-name>.streamlit.app` and sleeps after a period of inactivity.
+
+**Deploy in a container.** The app is a normal Streamlit server, so any container host will run it:
 
 ```bash
 docker build -t wildlife-abm .                        # image from this checkout
