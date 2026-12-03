@@ -468,17 +468,8 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
 
 
 # ------------------------------------------------------------------------------------ masthead / map header / compass
-def masthead_html(badge: str, subtitle: str) -> str:
-    return (
-        f'<div class="wlf-hero">'
-        f'<div class="wlf-hero-top">'
-        f'<span class="wlf-hero-badge">{badge}</span>'
-        f'<span class="wlf-hero-meta">Mesa 3.5.4 · 40×40 Spatial Grid · Common Random Numbers</span>'
-        f'</div>'
-        f'<h1 class="wlf-hero-title">{APP_TITLE}</h1>'
-        f'<p class="wlf-hero-sub">{subtitle}</p>'
-        f'</div>'
-    )
+def masthead_html(badge: str = "", subtitle: str = "") -> str:
+    return f'<h1 class="wlf-page-title">{APP_TITLE}</h1>'
 
 
 def _map_header(model) -> str:
@@ -599,7 +590,7 @@ APP_CSS = """
   --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
   --wlf-green: #3f6b3a; --wlf-green2: #5c8a4c; --wlf-gold: #b98a2e;
   --wlf-clay: #a9553a; --wlf-blue: #3d6f9e;
-  --wlf-shadow: 0 2px 10px rgba(60,45,25,.10);
+  --wlf-shadow: 0 1px 4px rgba(60,45,25,.06);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
@@ -609,32 +600,21 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 { font-family: var(--wlf-serif); }
 [data-testid="stMarkdownContainer"] > p { margin: 0; }
 [data-testid="stMarkdownContainer"] { color: var(--wlf-ink); }
-.stButton > button { border-radius: 9px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
+.stButton > button { border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
   background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }
 .stButton > button:hover { border-color: var(--wlf-green) !important; color: var(--wlf-green) !important; }
 .stButton > button[kind="primary"] { background: var(--wlf-green) !important; color: #fff !important; border-color: var(--wlf-green) !important; }
 .stButton > button[kind="primary"]:hover { background: var(--wlf-green2) !important; }
 .stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label { font-size: 12px !important; }
 .stCheckbox { margin-bottom: -8px; }
-.wlf-sb-brand { background: var(--wlf-card); border: 1px solid var(--wlf-border); border-left: 4px solid var(--wlf-green);
-  border-radius: 10px; padding: 9px 11px; margin-bottom: 10px; box-shadow: 0 1px 4px rgba(60,45,25,.06); }
-.wlf-sb-eyebrow { font-size: 9px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--wlf-green); }
-.wlf-sb-title { font-family: var(--wlf-serif); font-size: 14.5px; font-weight: 750; line-height: 1.2; color: var(--wlf-ink); margin-top: 2px; }
-.wlf-sb-sub { font-size: 10.5px; color: var(--wlf-muted); margin-top: 2px; }
-.wlf-sb-sec { font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; color: var(--wlf-ink);
-  border-bottom: 1px solid var(--wlf-border); padding-bottom: 3px; margin: 10px 0 6px; }
-.wlf-hero { background: var(--wlf-card); border: 1px solid var(--wlf-border); border-left: 5px solid var(--wlf-green);
-  border-radius: 12px; box-shadow: var(--wlf-shadow); padding: 10px 15px; margin-bottom: 10px; }
-.wlf-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
-.wlf-hero-badge { background: var(--wlf-green); color: #fff; font-size: 9.5px; font-weight: 750; letter-spacing: .06em;
-  text-transform: uppercase; padding: 2px 8px; border-radius: 999px; }
-.wlf-hero-meta { font-size: 10.5px; color: var(--wlf-muted); font-weight: 500; }
-.wlf-hero-title { font-family: var(--wlf-serif) !important; font-size: 21px !important; font-weight: 750 !important;
-  line-height: 1.18 !important; color: var(--wlf-ink) !important; margin: 0 !important; padding: 0 !important; }
-.wlf-hero-sub { font-size: 12px; color: var(--wlf-muted); margin-top: 2px; line-height: 1.35; }
+.wlf-page-title { font-family: var(--wlf-serif) !important; font-size: 23px !important; font-weight: 700 !important;
+  line-height: 1.2 !important; color: var(--wlf-ink) !important; margin: 0 0 8px 0 !important; padding: 0 !important; }
+.wlf-sb-title { font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; line-height: 1.25;
+  color: var(--wlf-ink); margin: 0 0 8px 0; }
+.wlf-sb-sec { font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }
 .wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border); border-radius: 12px; box-shadow: var(--wlf-shadow);
-  padding: 12px 14px; height: auto; box-sizing: border-box; overflow: visible; }
+  border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
+  padding: 11px 13px; height: auto; box-sizing: border-box; overflow: visible; }
 .wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .wlf-title { font-family: var(--wlf-serif); font-size: 15px; font-weight: 700; color: var(--wlf-ink); }
 .wlf-sub { font-size: 11px; color: var(--wlf-muted); }
@@ -643,7 +623,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-progress > div { height: 6px; border-radius: 999px; }
 .wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }
 .wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
-  border-radius: 8px; padding: 6px 8px; min-width: 0; }
+  border-radius: 6px; padding: 6px 8px; min-width: 0; }
 .wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
   text-overflow: clip; line-height: 1.15; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
 .wlf-sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
@@ -655,9 +635,8 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-chip b { color: var(--wlf-ink); }
 .wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
 .wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
-.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none;
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 3px 10px; }
-.wlf-jump-link:hover { border-color: var(--wlf-green); }
+.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none; }
+.wlf-jump-link:hover { text-decoration: underline; }
 .wlf-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }
 .wlf-legend-compact { grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }
 .wlf-leg-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -667,19 +646,17 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-leg { display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }
 .wlf-leg-off { opacity: 0.42; filter: grayscale(0.45); }
 .wlf-swbox { width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }
-.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
-.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }
+.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted); }
 .wlf-ramp i { width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {
-  gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
+  gap: 8px !important; flex-wrap: wrap !important; align-items: center !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"] {
   flex: 0 0 auto !important; width: auto !important; min-width: max-content !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px;
-  padding: 2px 10px 2px 7px; margin: 0 !important; white-space: nowrap !important;
+  background: transparent; border: none; padding: 0 4px 0 0; margin: 0 !important; white-space: nowrap !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0245e; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
@@ -703,13 +680,13 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-mode i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .wlf-mode b { color: var(--wlf-ink); }
 .wlf-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.wlf-mini { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 7px; padding: 5px 8px; min-width: 0; }
+.wlf-mini { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 8px; min-width: 0; }
 .wlf-mini-label { font-size: 9.5px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; white-space: normal; line-height: 1.1; min-height: 20px; }
 .wlf-mini-value { font-size: 16px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .wlf-mini-sub { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; line-height: 1.1; }
-.wlf-inspector { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
+.wlf-inspector { margin-top: 6px; }
 .wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
-  border-radius: 7px; padding: 4px 8px; margin-bottom: 6px; }
+  border-radius: 6px; padding: 4px 8px; margin-bottom: 6px; }
 .wlf-read { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
 .wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .02em; margin-bottom: 3px; }
 .wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
@@ -722,10 +699,10 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-scale span::before, .wlf-scale span::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }
 .wlf-scale span::before { left: 0; } .wlf-scale span::after { right: 0; }
 .wlf-mapcard { display: inline-block; }
-.wlf-map { position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
-  box-shadow: 0 0 0 2px #2b2b22, 0 4px 12px rgba(0,0,0,.28); }
+.wlf-map { position: relative; background-color: #26452a; border-radius: 5px; overflow: hidden;
+  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.22); }
 .wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }
-.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 8px; padding: 5px 9px; }
+.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }
 .wlf-delta-lbl { font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
 .wlf-delta-val { font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
 [data-testid="stAppDeployButton"] { display: none !important; }
@@ -966,7 +943,7 @@ def _live_sidebar() -> None:
     d = default_controls()
     with st.sidebar:
         _render_presets("live", _reset_live)
-        st.markdown('<div class="wlf-sb-sec">1. Patrol &amp; Learning Strategy</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Patrol &amp; Learning Strategy</div>', unsafe_allow_html=True)
         st.selectbox("Patrol policy", list(POLICIES), format_func=policy_label, key="live_policy",
                      help="ran = uniform random walk, fix = fixed perimeter loop, hot = greedy threat hotspot, ada = softmax adaptive")
         st.checkbox(f"Poacher learning ON (λ = {build_params(BASE_OVERRIDES).lam:g}; OFF = 0)", key="live_learning",
@@ -974,13 +951,13 @@ def _live_sidebar() -> None:
         st.slider("Adaptive exploration temperature (τ)", 0.25, 4.0, step=0.25, key="live_tau",
                   help="Controls softmax exploration vs exploitation for Adaptive (ada) patrol teams.")
 
-        st.markdown('<div class="wlf-sb-sec">2. Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
         st.slider("Ranger patrol teams", 0, max(6, int(d["n_teams"])), step=1, key="live_n_teams")
         st.slider("Ranger detection probability", 0.0, 1.0, step=0.05, key="live_p_detect")
         st.slider("Poacher arrival rate", 0.0, 0.2, step=0.005, key="live_p_arrival")
         st.slider("Max simultaneous poachers", 1, max(10, int(d["max_poachers"])), step=1, key="live_max_poachers")
 
-        st.markdown('<div class="wlf-sb-sec">3. Simulation Seed &amp; Playback</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Simulation Seed &amp; Playback</div>', unsafe_allow_html=True)
         st.number_input("Random seed (integer ≥ 0)", min_value=0, step=1, key="live_seed")
         st.slider("Ticks per frame", 1, 25, step=1, key="live_ticks")
         if st.button("Apply & reset run", use_container_width=True):
@@ -1064,8 +1041,7 @@ def _live_fragment() -> None:
         st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_counters_html(
             state.counters(model), model.params, model.seed, snap, hist) + '</div>',
             unsafe_allow_html=True)
-        with st.container(border=True):
-            _inspector_block(snap)
+        _inspector_block(snap)
     else:
         left, right = st.columns([1.08, 1.22], gap="medium")
         with left:
@@ -1074,8 +1050,7 @@ def _live_fragment() -> None:
             st.markdown('<div class="wlf-card" title="">' + render_counters_html(
                 state.counters(model), model.params, model.seed, snap, hist) + '</div>',
                 unsafe_allow_html=True)
-            with st.container(border=True):
-                _inspector_block(snap)
+            _inspector_block(snap)
 
     st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
         [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
@@ -1107,13 +1082,7 @@ def _live_fragment() -> None:
 def _live_page() -> None:
     _init_live()
     _live_sidebar()
-    st.markdown(
-        masthead_html(
-            "Live Simulation",
-            "Spatial agent-based model of wildlife habitat, poaching pressure, and ranger deterrence",
-        ),
-        unsafe_allow_html=True,
-    )
+    st.markdown(masthead_html(), unsafe_allow_html=True)
     model = st.session_state.live_model
     uri = terrain.terrain_uri(model.habitat, model.params.station, model.params.entry_points, model.seed)
     st.markdown(terrain_style(uri), unsafe_allow_html=True)
@@ -1126,14 +1095,7 @@ def main() -> None:
                        initial_sidebar_state="expanded")
     _inject_css()
     with st.sidebar:
-        st.markdown(
-            f'<div class="wlf-sb-brand">'
-            f'<div class="wlf-sb-eyebrow">Mesa 3.5.4 · Spatial ABM</div>'
-            f'<div class="wlf-sb-title">{APP_TITLE}</div>'
-            f'<div class="wlf-sb-sub">Poacher–Ranger Patrol &amp; Deterrence Lab</div>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(f'<div class="wlf-sb-title">{APP_TITLE}</div>', unsafe_allow_html=True)
     default_page = 1 if str(st.query_params.get("page", "")).lower() in ("compare", "1") else 0
     page = st.sidebar.radio("Simulation Mode", ("Live", "Compare"), key="view_page", horizontal=True, index=default_page)
     if page == "Compare":

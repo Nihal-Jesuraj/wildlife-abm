@@ -188,19 +188,19 @@ def _sidebar() -> None:
     d = web.default_controls()
     with st.sidebar:
         web._render_presets("cmp", _reset_compare)
-        st.markdown('<div class="wlf-sb-sec">1. Paired Patrol Policies</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Paired Patrol Policies</div>', unsafe_allow_html=True)
         st.selectbox("Policy A (blue)", list(web.POLICIES), format_func=web.policy_label, key="cmp_policy_a")
         st.selectbox("Policy B (orange)", list(web.POLICIES), format_func=web.policy_label, key="cmp_policy_b")
         st.checkbox("Poacher learning ON", key="cmp_learning")
         st.slider("Adaptive exploration temperature (τ)", 0.25, 4.0, step=0.25, key="cmp_tau")
 
-        st.markdown('<div class="wlf-sb-sec">2. Shared Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Shared Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
         st.slider("Ranger patrol teams", 0, max(6, int(d["n_teams"])), step=1, key="cmp_n_teams")
         st.slider("Ranger detection probability", 0.0, 1.0, step=0.05, key="cmp_p_detect")
         st.slider("Poacher arrival rate", 0.0, 0.2, step=0.005, key="cmp_p_arrival")
         st.slider("Max simultaneous poachers", 1, max(10, int(d["max_poachers"])), step=1, key="cmp_max_poachers")
 
-        st.markdown('<div class="wlf-sb-sec">3. Shared Seed &amp; Playback</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wlf-sb-sec">Shared Seed &amp; Playback</div>', unsafe_allow_html=True)
         st.number_input("Random seed (integer ≥ 0)", min_value=0, step=1, key="cmp_seed")
         st.slider("Ticks per frame", 1, 25, step=1, key="cmp_ticks")
         if st.button("Apply & reset both", use_container_width=True):
@@ -260,13 +260,7 @@ def _fragment() -> None:
 def render_page() -> None:
     _init_compare()
     _sidebar()
-    st.markdown(
-        web.masthead_html(
-            "Paired Counterfactual · CRN",
-            "Paired Policy Experiment (CRN) — identical terrain, initial herds, and arrival schedule",
-        ),
-        unsafe_allow_html=True,
-    )
+    st.markdown(web.masthead_html(), unsafe_allow_html=True)
     model = st.session_state.cmp_model
     for inner in (model.a, model.b):
         uri = web.terrain.terrain_uri(inner.habitat, inner.params.station, inner.params.entry_points, inner.seed)
