@@ -265,20 +265,22 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
         last_kill = "none yet"
         recent_50 = 0
 
-    def stat(label, value, sub, style=""):
-        val_style = f' style="{style}"' if style else ""
-        return (f'<div class="wlf-stat-col"><div class="wlf-stat-label">{label}</div>'
-                f'<div class="wlf-stat-value"{val_style}>{value}</div><div class="wlf-stat-sub">{sub}</div></div>')
+    def stat(label, value, sub, accent, val_style=""):
+        v_css = f' style="{val_style}"' if val_style else ""
+        return (f'<div class="wlf-stat-col" style="border-left-color:{accent}">'
+                f'<div class="wlf-stat-label">{label}</div>'
+                f'<div class="wlf-stat-value"{v_css}>{value}</div>'
+                f'<div class="wlf-stat-sub">{sub}</div></div>')
 
     return (
         '<div class="wlf-activity">'
         f'<div class="wlf-act-head"><span>Spatial Coverage &amp; Poacher States</span><span class="wlf-sub">{mode_bits}</span></div>'
         '<div class="wlf-stat-row">'
-        + stat("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park")
-        + stat("team coverage", visited, "cells visited")
-        + stat("evidence", len(snap.evidence), "items on the map")
-        + stat("last kill", last_kill, f"{recent_50} kills in last 50 ticks",
-               style=f"color:{COLOURS['kill']};font-size:13.5px")
+        + stat("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park", COLOURS["series_N"])
+        + stat("team coverage", visited, "cells visited", COLOURS["series_A"])
+        + stat("evidence", len(snap.evidence), "items on the map", "#b98a2e")
+        + stat("last kill", last_kill, f"{recent_50} kills in last 50 ticks", COLOURS["kill"],
+               val_style=f"color:{COLOURS['kill']};font-size:13.5px")
         + '</div></div>'
     )
 
@@ -292,28 +294,23 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
     pct = 100.0 * min(c.tick, c.horizon) / c.horizon
 
     def tile(label, sym, value, colour):
-        badge = f' <span class="wlf-sym">{sym}</span>' if sym else ""
-        return (f'<div class="wlf-kpi" style="border-top-color:{colour}">'
-                f'<div class="wlf-kpi-label">{label}{badge}</div><div class="wlf-kpi-value">{value}</div></div>')
+        badge = (f' <span class="wlf-sym" style="background:color-mix(in srgb, {colour} 16%, transparent);'
+                 f'color:{colour}">{sym}</span>') if sym else ""
+        return (f'<div class="wlf-kpi" style="border-top-color:{colour};'
+                f'background:color-mix(in srgb, {colour} 6%, var(--wlf-card2));'
+                f'border-color:color-mix(in srgb, {colour} 22%, var(--wlf-border))">'
+                f'<div class="wlf-kpi-label">{label}{badge}</div>'
+                f'<div class="wlf-kpi-value">{value}</div></div>')
 
     tiles = "".join([
         tile("Animals", "N", c.n_animals, COLOURS["series_N"]),
         tile("Cumulative Kills", "P", c.kills, COLOURS["series_P"]),
         tile("Poacher Arrests", "A", c.arrests, COLOURS["series_A"]),
         tile("Active Poachers", "", c.n_poachers, COLOURS["series_poachers"]),
-        tile("Detections", "", c.detections, "#3f7f86"),
+        tile("Detections", "", c.detections, "#28757d"),
     ])
     state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon} — press Reset</span>' if done else "")
-    meta_items = (
-        f'<span>policy <b>{policy_label(params.policy)}</b></span>'
-        f'<span>learning <b>{"ON" if params.learning else "OFF"}</b></span>'
-        f'<span><b>{params.n_teams}</b> teams</span>'
-        f'<span>seed <b>{seed}</b></span>'
-        f'<span>p_detect <b>{params.p_detect:g}</b></span>'
-        f'<span>p_arrival <b>{params.p_arrival:g}</b></span>'
-        f'<span>max poachers <b>{params.max_poachers}</b></span>'
-        f'<span>tau <b>{params.tau:g}</b></span>'
-    )
+    learn_cls = "wlf-tag wlf-tag-green" if params.learning else "wlf-tag"
     return (
         f'<div>'
         f'<div class="wlf-head"><div>'
@@ -322,7 +319,15 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<div class="wlf-progress"><div style="width:{pct:.1f}%;background:{phase_col}"></div></div>'
         f'<div class="wlf-sub" style="margin:0 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
         f'<div class="wlf-kpis">{tiles}</div>'
-        f'<div class="wlf-meta-line">{meta_items}</div>'
+        f'<div class="wlf-tags">'
+        f'<span class="wlf-tag wlf-tag-green">policy <b>{policy_label(params.policy)}</b></span>'
+        f'<span class="{learn_cls}">learning <b>{"ON" if params.learning else "OFF"}</b></span>'
+        f'<span class="wlf-tag"><b>{params.n_teams}</b> teams</span>'
+        f'<span class="wlf-tag">seed <b>{seed}</b></span>'
+        f'<span class="wlf-tag">p_detect <b>{params.p_detect:g}</b></span>'
+        f'<span class="wlf-tag">p_arrival <b>{params.p_arrival:g}</b></span>'
+        f'<span class="wlf-tag">max poachers <b>{params.max_poachers}</b></span>'
+        f'<span class="wlf-tag">tau <b>{params.tau:g}</b></span></div>'
         + (_activity_html(snap, hist) if snap is not None else "")
         + '<div class="wlf-read"><div class="wlf-read-title">Interpreting the Metrics</div><ul>'
           '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections enable ranger arrests.</li>'
@@ -335,7 +340,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
 
 def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, int],
                           agent_key: str | None = None) -> str:
-    """Compact flat telemetry readout for a selected cell or active agent."""
+    """Compact telemetry readout for a selected cell or active agent."""
     W, H = snap.width, snap.height
     cx, cy = min(max(int(cell_xy[0]), 0), W - 1), min(max(int(cell_xy[1]), 0), H - 1)
     agent_line = ""
@@ -373,22 +378,23 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
     v_val = int(snap.layers["visits"][cx, cy])
     k_val = int(snap.layers["kills"][cx, cy])
 
-    def box(lbl, val, sub):
-        return (f'<div class="wlf-stat-col"><div class="wlf-stat-label">{lbl}</div>'
+    def box(lbl, val, sub, accent):
+        return (f'<div class="wlf-stat-col" style="border-left-color:{accent}">'
+                f'<div class="wlf-stat-label">{lbl}</div>'
                 f'<div class="wlf-stat-value" style="font-size:15px">{val}</div>'
                 f'<div class="wlf-stat-sub">{sub}</div></div>')
 
     return (
         f'<div class="wlf-inspector">'
-        f'<div class="wlf-head" style="margin-bottom:4px"><div>'
-        f'<span class="wlf-title" style="font-size:13.5px">Cell &amp; Agent Inspector</span> '
+        f'<div class="wlf-head" style="margin-bottom:5px"><div>'
+        f'<span class="wlf-title" style="font-size:14px">Cell &amp; Agent Inspector</span> '
         f'<span class="wlf-sub">Cell ({cx}, {cy}) · {land}</span></div></div>'
         f'{agent_line}'
         f'<div class="wlf-stat-row">'
-        + box("Habitat H", f"{hab:.2f}", f"{n_ani} deer in cell")
-        + box("Risk R", f"{r_val:.2f}", "poacher memory")
-        + box("Threat T", f"{t_val:.2f}", "ranger hotspot")
-        + box("Visits / Kills", f"{v_val} / {k_val}", "patrols / kills")
+        + box("Habitat H", f"{hab:.2f}", f"{n_ani} deer in cell", COLOURS["series_N"])
+        + box("Risk R", f"{r_val:.2f}", "poacher memory", "#d62862")
+        + box("Threat T", f"{t_val:.2f}", "ranger hotspot", "#148fa0")
+        + box("Visits / Kills", f"{v_val} / {k_val}", "patrols / kills", "#b98a2e")
         + '</div></div>'
     )
 
@@ -592,7 +598,7 @@ APP_CSS = """
   --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
   --wlf-green: #3f6b3a; --wlf-green2: #5c8a4c; --wlf-gold: #b98a2e;
   --wlf-clay: #a9553a; --wlf-blue: #3d6f9e;
-  --wlf-shadow: none;
+  --wlf-shadow: 0 1px 4px rgba(60,45,25,.06);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
@@ -616,33 +622,34 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
   color: var(--wlf-ink); margin: 0 0 8px 0; }
 .wlf-sb-sec { font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }
 .wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border); border-radius: 6px; box-shadow: var(--wlf-shadow);
+  border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
   padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }
 .wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
 .wlf-title { font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }
 .wlf-sub { font-size: 11px; color: var(--wlf-muted); }
 .wlf-pill { color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.wlf-progress { height: 4px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }
-.wlf-progress > div { height: 4px; border-radius: 999px; }
-.wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 1px solid var(--wlf-border); border-bottom: 1px solid var(--wlf-border);
-  padding: 7px 0 6px; margin-top: 2px; }
-.wlf-kpi { padding: 2px 10px 0 10px; min-width: 0; border-right: 1px solid var(--wlf-border); }
-.wlf-kpi:first-child { padding-left: 2px; }
-.wlf-kpi:last-child { border-right: none; padding-right: 2px; }
-.wlf-kpi-label { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+.wlf-progress { height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }
+.wlf-progress > div { height: 5px; border-radius: 999px; }
+.wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }
+.wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
+  border-radius: 7px; padding: 6px 8px; min-width: 0; }
+.wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
   text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
 .wlf-sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
-  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 45%, transparent); padding: 0 3px; border-radius: 3px; }
-.wlf-kpi-value { font-size: 23px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; }
-.wlf-meta-line { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 10.5px; color: var(--wlf-muted); }
-.wlf-meta-line span { position: relative; }
-.wlf-meta-line span:not(:last-child)::after { content: "·"; margin-left: 12px; opacity: .55; }
-.wlf-meta-line b { color: var(--wlf-ink); font-weight: 650; }
+  padding: 0 4px; border-radius: 3px; }
+.wlf-kpi-value { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }
+.wlf-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.wlf-tag { font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2);
+  border: 1px solid color-mix(in srgb, var(--wlf-border) 80%, transparent); border-radius: 5px; padding: 2px 7px; }
+.wlf-tag b { color: var(--wlf-ink); font-weight: 650; }
+.wlf-tag-green { background: color-mix(in srgb, var(--wlf-green) 8%, var(--wlf-card2));
+  border-color: color-mix(in srgb, var(--wlf-green) 26%, var(--wlf-border)); }
+.wlf-tag-green b { color: var(--wlf-green); }
 .wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
 .wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
-.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none; }
-.wlf-jump-link:hover { text-decoration: underline; }
+.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none;
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 2px 9px; }
+.wlf-jump-link:hover { border-color: var(--wlf-green); }
 .wlf-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }
 .wlf-legend-compact { grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }
 .wlf-leg-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -652,17 +659,19 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-leg { display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }
 .wlf-leg-off { opacity: 0.42; filter: grayscale(0.45); }
 .wlf-swbox { width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }
-.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted); }
+.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
+.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }
 .wlf-ramp i { width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {
-  gap: 8px !important; flex-wrap: wrap !important; align-items: center !important;
+  gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"] {
   flex: 0 0 auto !important; width: auto !important; min-width: max-content !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {
-  background: transparent; border: none; padding: 0 4px 0 0; margin: 0 !important; white-space: nowrap !important;
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px;
+  padding: 2px 10px 2px 7px; margin: 0 !important; white-space: nowrap !important;
 }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0245e; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
@@ -679,22 +688,22 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d9332b; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
 }
-.wlf-activity { margin-top: 9px; border-top: 1px solid var(--wlf-border); padding-top: 8px; }
-.wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
+.wlf-activity { margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
+.wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
   font-size: 11px; font-weight: 700; letter-spacing: .01em; color: var(--wlf-ink); flex-wrap: wrap; }
 .wlf-mode { display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }
 .wlf-mode i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .wlf-mode b { color: var(--wlf-ink); }
-.wlf-stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px 0; }
-.wlf-stat-col { padding: 0 10px; min-width: 0; border-right: 1px solid var(--wlf-border); }
-.wlf-stat-col:first-child { padding-left: 2px; }
-.wlf-stat-col:last-child { border-right: none; padding-right: 2px; }
+.wlf-stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.wlf-stat-col { background: var(--wlf-card2); border-left: 3px solid var(--wlf-green);
+  border-radius: 6px; padding: 5px 8px; min-width: 0; }
 .wlf-stat-label { font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }
-.wlf-stat-value { font-size: 16px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; }
+.wlf-stat-value { font-size: 15.5px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }
 .wlf-stat-sub { font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }
-.wlf-inspector { margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--wlf-border); }
-.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); padding: 2px 0 5px; }
-.wlf-read { margin-top: 9px; border-top: 1px solid var(--wlf-border); padding-top: 7px; }
+.wlf-inspector { margin-top: 2px; }
+.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2);
+  border-left: 3px solid var(--wlf-blue); border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; }
+.wlf-read { margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
 .wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }
 .wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
 .wlf-read li { font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }
@@ -706,19 +715,15 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-scale span::before, .wlf-scale span::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }
 .wlf-scale span::before { left: 0; } .wlf-scale span::after { right: 0; }
 .wlf-mapcard { display: inline-block; }
-.wlf-map { position: relative; background-color: #26452a; border-radius: 5px; overflow: hidden;
-  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.22); }
-.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 1px solid var(--wlf-border); border-bottom: 1px solid var(--wlf-border);
-  padding: 5px 0; margin: 5px 0 8px; }
-.wlf-delta { padding: 0 10px; border-right: 1px solid var(--wlf-border); }
-.wlf-delta:first-child { padding-left: 2px; }
-.wlf-delta:last-child { border-right: none; padding-right: 2px; }
+.wlf-map { position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
+  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.24); }
+.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }
+.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }
 .wlf-delta-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
 .wlf-delta-val { font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }
 [data-testid="stAppDeployButton"] { display: none !important; }
 @media (max-width: 900px) {
-  .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 0; }
+  .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .wlf-legend { grid-template-columns: 1fr; }
 }
 """
@@ -977,7 +982,7 @@ def _live_sidebar() -> None:
         st.caption(SOURCE_NOTE)
 
 
-def _inspector_block(snap: state.Snapshot) -> None:
+def _inspector_card(snap: state.Snapshot) -> None:
     ic1, ic2 = st.columns([1.05, 1.3], gap="small")
     with ic1:
         insp_mode = st.radio("Inspect", ("Cell coordinates", "Active agent"), key="live_insp_mode",
@@ -1018,7 +1023,9 @@ def _inspector_block(snap: state.Snapshot) -> None:
             cy = st.number_input("Cell Y (0–39)", min_value=0, max_value=snap.height - 1, step=1, key="live_insp_y")
         cell_xy = (int(cx), int(cy))
 
-    st.markdown(render_inspector_html(snap, insp_mode, cell_xy, agent_key), unsafe_allow_html=True)
+    st.markdown('<div class="wlf-card" title="" style="margin-top:4px">'
+                + render_inspector_html(snap, insp_mode, cell_xy, agent_key)
+                + '</div>', unsafe_allow_html=True)
 
 
 @st.fragment(run_every=LIVE_INTERVAL_S)
@@ -1053,7 +1060,7 @@ def _live_fragment() -> None:
         st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_counters_html(
             state.counters(model), model.params, model.seed, snap, hist) + '</div>',
             unsafe_allow_html=True)
-        _inspector_block(snap)
+        _inspector_card(snap)
     else:
         left, right = st.columns([1.08, 1.22], gap="medium")
         with left:
@@ -1062,7 +1069,7 @@ def _live_fragment() -> None:
             st.markdown('<div class="wlf-card" title="">' + render_counters_html(
                 state.counters(model), model.params, model.seed, snap, hist) + '</div>',
                 unsafe_allow_html=True)
-            _inspector_block(snap)
+            _inspector_card(snap)
 
     st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
         [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
