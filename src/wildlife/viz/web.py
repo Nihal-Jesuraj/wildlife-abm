@@ -425,7 +425,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     hists = [h for _, h, _ in items]
     sub_txt = (f"burn-in 1–{B} · eval B+1 = {B + 1}" if cols > 1
                else f"independent y-axes · shaded: burn-in (1–{B}) · dashed: evaluation starts (B+1 = {B + 1})")
-    out = ['<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px">',
+    out = [f'<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px;max-height:{CELL_MAX_PX}px;overflow:hidden">',
            '<div class="wlf-head" style="margin-bottom:4px"><div>'
            '<span class="wlf-title">Ecological &amp; Enforcement Trajectories</span> '
            f'<span class="wlf-sub">{sub_txt}</span></div></div>']
