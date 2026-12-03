@@ -33,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CALIBRATED_JSON = REPO_ROOT / "experiments" / "calibrated_params.json"
 
 APP_TITLE = "Wildlife Conservation using MESA Agents"
-LIVE_INTERVAL_S = 0.22         # Streamlit fragment timer: ~4.5 frames/s while playing
+LIVE_INTERVAL_S = 0.15         # Streamlit fragment timer: about 6.7 frames/s while playing
 MAP_PX = terrain.SCALE * 40    # 1:1 standard size (360 px); Large = 2 * MAP_PX (720 px)
 MAP_SIZES = {"Standard (360 px)": MAP_PX, "Large (720 px)": MAP_PX * 2}
 CELL_MAX_PX = 430              # maximum height of the counters / series cards: nothing grows past a 720 px window
@@ -436,7 +436,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     panels: list[str] = []
     for name in state.SERIES:
         ymax = _y_max(name, hists, p)
-        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="rgba(44,42,33,0.08)"/>',
+        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="currentColor" opacity=".07"/>',
                f'<line x1="{bx:.1f}" y1="0" x2="{bx:.1f}" y2="100" stroke="currentColor" stroke-opacity=".65" '
                f'stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>']
         for frac in (0.25, 0.5, 0.75):
@@ -459,9 +459,13 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
             right = ""
         else:
             head = SERIES_TITLES[name]
-            right = ('<span style="position:absolute;right:6px;top:2px;font-weight:600">'
-                     + "&#160;&#160;".join(f'<span style="color:{c}">{lb}: {v}</span>' for lb, v, c in reversed(labels)) + "</span>")
+            right = "&#160;&#160;".join(f'<span style="color:{c}">{lb}: {v}</span>' for lb, v, c in reversed(labels))
         axis_w = 32 if cols > 1 else 38
+        head_pct = min(bpct, 52.0 if cols > 1 else 70.0)
+        right_html = (
+            f'<span style="position:absolute;right:4px;top:2px;font-weight:600;background:var(--wlf-card);'
+            f'padding:0 4px;border-radius:4px">{right}</span>'
+        ) if right else ""
         panels.append(
             f'<div style="display:flex;gap:4px;height:{panel_h}px;min-width:0">'
             f'<div style="position:relative;width:{axis_w}px;flex:0 0 {axis_w}px;font-size:9.5px;color:var(--wlf-muted)">'
@@ -470,10 +474,9 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
             f'<div class="wlf-chart-track" style="position:relative;flex:1">'
             f'<svg viewBox="0 0 1000 100" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" '
             f'style="position:absolute;inset:0;width:100%;height:100%">{"".join(svg)}</svg>'
-            f'<span style="position:absolute;left:calc({bpct:.2f}% + 6px);top:3px;font-weight:650;white-space:nowrap;'
+            f'<span style="position:absolute;left:calc({head_pct:.2f}% + 6px);top:3px;font-weight:650;white-space:nowrap;'
             f'color:var(--wlf-ink);background:var(--wlf-card);padding:0 4px;border-radius:4px">{head}</span>'
-            f'<span style="position:absolute;right:4px;top:2px;font-weight:600;background:var(--wlf-card);'
-            f'padding:0 4px;border-radius:4px">{right}</span>'
+            f'{right_html}'
             f'<span style="position:absolute;right:6px;bottom:2px;opacity:.55;font-size:9px">{SERIES_UNITS[name]}</span></div></div>')
 
     if cols > 1:
@@ -749,7 +752,6 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
 .wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
 [data-testid="stAppDeployButton"] {{ display: none !important; }}
-[data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
 @media (max-width: 900px) {{
   .wlf-kpis {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
   .wlf-legend {{ grid-template-columns: 1fr; }}
@@ -809,13 +811,15 @@ def _record_trails(prefix: str, model) -> dict[int, list[tuple[int, int]]]:
     return data
 
 
-def _jump_to(model, target_tick: int) -> None:
+def _jump_to(model, target_tick: int, on_step=None) -> None:
     target = min(int(target_tick), int(model.params.n_steps))
     while getattr(model, "running", True) and int(getattr(model, "steps", 0)) < target:
         model.step()
+        if on_step is not None:
+            on_step(model)
 
 
-def _playback_controls(prefix: str, model, on_reset):
+def _playback_controls(prefix: str, model, on_reset, on_step=None):
     playing = bool(st.session_state.get(f"{prefix}_playing", False))
     steps = int(getattr(model, "steps", 0))
     burn_in = int(model.params.B)
@@ -826,21 +830,22 @@ def _playback_controls(prefix: str, model, on_reset):
     if c1.button("❚❚ Pause" if playing else "▶ Play", key=f"{prefix}_play",
                  type="primary" if not playing else "secondary", use_container_width=True):
         st.session_state[f"{prefix}_playing"] = not playing
-        st.rerun()
     if c2.button("Step", key=f"{prefix}_step", disabled=not running, use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
         if running:
             model.step()
+            if on_step is not None:
+                on_step(model)
     if c3.button("Skip burn-in", key=f"{prefix}_skip_burn", disabled=not running or steps >= burn_in + 1,
                  use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
-        _jump_to(model, burn_in + 1)
+        _jump_to(model, burn_in + 1, on_step=on_step)
     if c4.button("+100", key=f"{prefix}_jump100", disabled=not running, use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
-        _jump_to(model, steps + 100)
+        _jump_to(model, steps + 100, on_step=on_step)
     if c5.button("To finish", key=f"{prefix}_finish", disabled=not running, use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
-        _jump_to(model, horizon)
+        _jump_to(model, horizon, on_step=on_step)
     if c6.button("Reset", key=f"{prefix}_reset", use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
         on_reset()
@@ -849,7 +854,7 @@ def _playback_controls(prefix: str, model, on_reset):
     return model
 
 
-def _advance(model, prefix: str) -> None:
+def _advance(model, prefix: str, on_step=None) -> None:
     if not st.session_state.get(f"{prefix}_playing", False):
         return
     n = int(st.session_state.get(f"{prefix}_ticks", 1))
@@ -858,6 +863,8 @@ def _advance(model, prefix: str) -> None:
             st.session_state[f"{prefix}_playing"] = False
             break
         model.step()
+        if on_step is not None:
+            on_step(model)
     if not getattr(model, "running", True):
         st.session_state[f"{prefix}_playing"] = False
 
@@ -892,7 +899,6 @@ def _apply_preset(prefix: str, overrides: dict | None, reset_fn) -> None:
     d = default_controls()
     merged = {**d, **(overrides or {})}
     mapping = {
-        "policy": f"{prefix}_policy" if prefix == "live" else f"{prefix}_policy_b",
         "learning": f"{prefix}_learning",
         "n_teams": f"{prefix}_n_teams",
         "p_detect": f"{prefix}_p_detect",
@@ -900,6 +906,8 @@ def _apply_preset(prefix: str, overrides: dict | None, reset_fn) -> None:
         "max_poachers": f"{prefix}_max_poachers",
         "tau": f"{prefix}_tau",
     }
+    if prefix == "live":
+        mapping["policy"] = f"{prefix}_policy"
     for k, sk in mapping.items():
         if sk in st.session_state:
             st.session_state[sk] = merged[k]
@@ -910,6 +918,7 @@ def _apply_preset(prefix: str, overrides: dict | None, reset_fn) -> None:
 
 def _apply_query_params() -> None:
     qp = st.query_params
+    d = default_controls()
 
     def text(key):
         v = qp.get(key)
@@ -924,8 +933,8 @@ def _apply_query_params() -> None:
     learning = text("learning")
     if learning is not None:
         st.session_state["live_learning"] = learning.lower() in ("1", "true", "yes", "on")
-    for key, lo, hi, cast in (("n_teams", 0, 6, int), ("p_detect", 0.0, 1.0, float),
-                              ("p_arrival", 0.0, 0.2, float), ("max_poachers", 1, 10, int),
+    for key, lo, hi, cast in (("n_teams", 0, max(6, int(d["n_teams"])), int), ("p_detect", 0.0, 1.0, float),
+                              ("p_arrival", 0.0, 0.2, float), ("max_poachers", 1, max(10, int(d["max_poachers"])), int),
                               ("tau", 0.25, 4.0, float), ("ticks", 1, 25, int)):
         raw = text(key)
         if raw is None:
@@ -1056,17 +1065,18 @@ def _inspector_card(snap: state.Snapshot) -> None:
                 + '</div>', unsafe_allow_html=True)
 
 
-def _render_live_body() -> None:
+@st.fragment(run_every=LIVE_INTERVAL_S)
+def _live_fragment() -> None:
     model = st.session_state.live_model
     tb_play, tb_size, tb_trails = st.columns([2.55, 1.35, 1.0], gap="small", vertical_alignment="bottom")
     with tb_play:
-        model = _playback_controls("live", model, _reset_live)
+        model = _playback_controls("live", model, _reset_live, on_step=lambda m: _record_trails("live", m))
     with tb_size:
         st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
     with tb_trails:
         st.checkbox("Show ranger patrol trails", key="live_show_trails")
 
-    _advance(model, "live")
+    _advance(model, "live", on_step=lambda m: _record_trails("live", m))
     trails = _record_trails("live", model)
 
     size_px = MAP_SIZES.get(st.session_state.get("live_map_size", "Standard (360 px)"), MAP_PX)
@@ -1131,23 +1141,6 @@ def _render_live_body() -> None:
                 mime="text/csv",
                 key="live_download_csv",
             )
-
-
-@st.fragment
-def _live_fragment_idle() -> None:
-    _render_live_body()
-
-
-@st.fragment(run_every=LIVE_INTERVAL_S)
-def _live_fragment_running() -> None:
-    _render_live_body()
-
-
-def _live_fragment() -> None:
-    if st.session_state.get("live_playing", False):
-        _live_fragment_running()
-    else:
-        _live_fragment_idle()
 
 
 def _live_page() -> None:
