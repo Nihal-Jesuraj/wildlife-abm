@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 # Live visualisation (src/wildlife/viz/web.py + compare.py). Streamlit is the only UI dependency; the map
 # itself is NumPy + the standard library, so the core install never needs it.
 # Exact versions: requirements-viz.lock.
@@ -30,3 +30,12 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 filterwarnings = ["error::FutureWarning"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["src", "experiments", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "E701", "E702"]
