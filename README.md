@@ -1,4 +1,4 @@
-# wildlife-abm
+# Wildlife Conservation using MESA Agents
 
 Poacher learning vs ranger patrol policies in a synthetic park: a Mesa agent-based comparison.
 Implementation of *course project plan v3* (`mesa==3.5.4`, Python >= 3.12, NumPy, pandas, matplotlib).
