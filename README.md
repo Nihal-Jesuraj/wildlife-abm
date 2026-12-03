@@ -10,8 +10,8 @@ Section numbers (§) refer to that plan.
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.lock        # pinned; project code never imports SciPy
 pip install -e .
-python -m pytest                        # 48 core tests, about 70 s (warnings are errors) + 29 viz-state/terrain tests;
-                                        # the 34 Solara tests run only if the `viz` extra is installed (else skipped)
+python -m pytest                        # 48 core tests, about 70 s (warnings are errors) + 35 viz-state/terrain tests;
+                                        # the 29 Streamlit tests run only if the `viz` extra is installed (else skipped)
 ```
 
 The live visualisation is optional and has its own install line, see [Live visualisation](#live-visualisation).
@@ -29,9 +29,9 @@ src/wildlife/
   metrics.py    P, A, S, entropies, diagnostics (rho needs the paired B0 run: computed in analysis)
   runner.py     importable single-run helper (multiprocessing 'spawn' safe)
   viz/          OPTIONAL live visualisation; deleting this folder changes nothing else
-    state.py    ParkModel -> NumPy arrays / lists / small dataclasses (no Solara; unit-tested)
+    state.py    ParkModel -> NumPy arrays / lists / small dataclasses (no Streamlit; unit-tested)
     terrain.py  the pixel-art painting of the park from the habitat grid (pure NumPy; unit-tested)
-    web.py      the Solara app on Mesa's SolaraViz (only file with the SolaraViz wiring)
+    web.py      the Streamlit app: shared renderers + the Live page (only file with the UI framework)
     compare.py  stretch: two models, same seed, side by side (common random numbers)
 experiments/
   configs.py    E0/B0/E1/E2/E3/S/A1 grids (2,430 confirmatory runs at N = 50) + pilot (420 runs)
@@ -59,86 +59,99 @@ It does not exist yet: nothing is frozen. Sensitivity `p_arrival` settings are c
 
 ## Live visualisation
 
-A browser app on Mesa's `SolaraViz` that watches one `ParkModel` run: park map with overlays, counters, and
-time-series. It only calls `model.step()` and reads attributes (the state layer is tested to leave every
-array and random stream bit-identical to a plain `ParkModel.run()`), so it cannot change a result.
-`src/wildlife/viz/` can be deleted without touching the model, the experiments or the tests, and the core
-install never imports or needs Solara.
+A browser app built with **Streamlit** that watches one `ParkModel` run: a painted pixel-art park map with
+overlays, live counters, and time-series. It only calls `model.step()` and reads attributes (the state layer
+is tested to leave every array and random stream bit-identical to a plain `ParkModel.run()`), so it cannot
+change a result. `src/wildlife/viz/` can be deleted without touching the model, the experiments or the tests,
+and the core install never imports or needs Streamlit.
 
-**Install** (the extra adds `solara`, `altair`, `networkx`, `starlette`; see the note below on why `networkx`):
+**Install** (the extra adds only `streamlit`; the map itself is NumPy plus the standard library):
 
 ```bash
-pip install -r requirements.lock && pip install -e .            # core only: no Solara, 48 + 29 tests
+pip install -r requirements.lock && pip install -e .            # core only: no Streamlit, 48 + 29 tests
 pip install -e ".[viz]"                                          # core + live visualisation (floating versions)
 pip install -r requirements-viz.lock && pip install -e . --no-deps   # core + viz, the exact tested versions
 ```
 
-**Run** (from the repository root; opens http://localhost:8765, `--no-open` suppresses the browser):
+**Run** (from the repository root; Streamlit opens http://localhost:8501):
 
 ```bash
-solara run src/wildlife/viz/web.py          # one model
-solara run src/wildlife/viz/compare.py      # two models, same seed, different policies, in lockstep
+streamlit run src/wildlife/viz/web.py
 ```
 
-**What you see.** Four panels in SolaraViz's grid: the **park map** (top left), the **counters** (top right),
-the **time-series** (bottom left) and the **legend card** (bottom right). The five overlay switches live in a
-rail to the right of the map, next to what they change; the counters card also carries an *at a glance* strip
-(occupied cells, team coverage, evidence, kill sites and the poachers' current modes). Every panel has a fixed
-height and a fluid width, so nothing is clipped at any window size (checked from 1280 x 720 to 2560 x 1300);
-panels can still be dragged and resized. The "This website runs on Solara" badge is switched off, the app opens
-in a warm daylight theme (forest green, field gold, cream cards) and the toolbar toggle still switches to a dark
-version of the same palette.
+Use `--server.port 8765 --server.headless true` for a fixed port without a browser. Pick **Live** or
+**Compare** at the top of the sidebar. The same file serves both pages; there is no second command.
+
+**What you see.** A playback row (**▶ Play / ❚❚ Pause**, **Step**, **Reset**) above a two-column layout: the
+**park map** with its overlay switches underneath on the left, the **counters** card on the right, then the **time-series**
+card and the **legend & notes** card across the full width. The counters card also carries an *at a glance*
+strip (occupied cells, team coverage, evidence, kill sites and the poachers' current modes). Panels have a fluid
+width and a fixed maximum height only where it matters (the time-series); nothing is clipped, and the page
+itself scrolls when the viewport is short. The app opens in a warm daylight theme (forest green, field gold,
+cream cards).
 
 ![The app at tick 400](docs/live_midrun.png)
 
-*Mid-run screenshot: tick 400 (evaluation phase), hot-spot policy, learning ON, risk and kill-site overlays on.
-The map is painted at one screen pixel per painted pixel; the panels around it are live components.*
+*Mid-run screenshot: tick 400 (evaluation phase), hot-spot policy, learning ON, detection and kill-site overlays on.
+The map is painted at one screen pixel per painted pixel; the panels around it are live Streamlit elements.*
 
-**Controls.** *Reset / ▶ / ❚❚ / Step* are SolaraViz's own buttons (Step = one tick). *Play Interval (ms)* is the
-pause before each frame and *Render Interval (steps)* the number of ticks per frame: together they are the
-speed control. The run stops at tick B + T = 1100 (Reset starts a new one). **Parameters apply on Reset**
-(a new `ParkModel` is built from them): patrol policy (`ran / fix / hot / ada`), poacher learning ON/OFF
-(OFF forces lambda = 0), `n_teams` (0 to 6), seed (integer >= 0; anything else falls back to 0), `p_detect`,
-`p_arrival`, `max_poachers`, `tau` (only used by `ada`). Everything else comes from the `Params` defaults,
-overlaid by `experiments/calibrated_params.json` when it exists (loaded with `experiments.configs.load_base`;
-if that fails the app starts from the defaults and says so in the legend card). The five **overlay switches**
-(risk R, threat T, detection radius, team occupancy, kill sites) are in the rail beside the map and act at
-once, also while paused. A slider shows its value only while its thumb is held down; the counters panel
-always shows the values of the running model.
+**Controls.** **Play** starts a Streamlit fragment timer that refreshes about 6.7 times per second;
+**Ticks per frame** (1 to 25, in the sidebar) sets how many `model.step()` calls each refresh performs, so it
+is the speed control. **Pause** stops the timer, **Step** advances exactly one tick and **Reset** rebuilds the
+model. The run stops at tick B + T = 1100. **Parameters apply on Reset** (the sidebar's *Apply & reset run*
+button, or the Reset button): patrol policy (`ran / fix / hot / ada`), poacher learning ON/OFF (OFF forces
+lambda = 0), `n_teams` (0 to 6), seed (integer >= 0; anything else falls back to 0), `p_detect`, `p_arrival`,
+`max_poachers`, `tau` (only used by `ada`). Everything else comes from the `Params` defaults, overlaid by
+`experiments/calibrated_params.json` when it exists (loaded with `experiments.configs.load_base`; if that fails
+the app starts from the defaults and says so in the legend card). The five **overlay switches** (risk R, threat
+T, detection radius, team occupancy, kill sites) sit under the map and act at once, also while
+paused.
 
-**Speed.** At the defaults (Play Interval 50 ms, Render Interval 1) the app runs about 13 ticks/s on a 1-core
-machine, so a full run takes about 80 s. To go faster **raise Render Interval** (5 gave about 75 ticks/s there).
-Do not lower Play Interval below about 50 ms while Render Interval is 1: Solara's renderer can then abort with
-`RuntimeError: Too many renders triggered` (reproduced at 21, 11 and 1 ms); reload the page if it happens.
-Leave *Use Threads* unchecked.
+**Speed.** At the defaults (one tick per frame, ~6.7 frames/s) a full run takes about 2.7 minutes. Raise
+**Ticks per frame** to go faster: 5 gives about 33 ticks/s and a full run in about 33 s. The timer only
+refreshes while the page is open; the run is deterministic, so the same seed and parameters always give the
+same trajectory.
 
-**The look.** The park is painted as a pixel-art aerial valley from `model.habitat`: dense conifer forest on
-the high-quality cells (around the hotspots), meadow on the slopes, a patchwork of golden and green field
-parcels with hedgerows and crop rows where quality is poor, hill-shaded grey rock outcrops on the steep rim, a
-stream with a wooden bridge along the southern edge, a small hamlet of cottages around the red-roofed ranger
-station, and dirt trails from each of the four entry gates to the station. Forest, meadow and field colours are
-the habitat grid (the same numbers as before, now painted); **the parcel shapes, hedgerows, rock, stream,
-cottages, trees and trails are scenery** drawn from a small local random generator seeded with the park seed (a
-seed always paints the same valley, the two panes of compare mode share it, and no model random stream is
-touched). Each animal is a small cream sprite in its cell (up to 8 per cell, then the cell just looks full). The
-painted terrain is sent to the browser once; each frame sends only a small transparent layer (animals, overlays)
-and the vector markers. Risk, threat and occupancy are drawn as smooth, contour-lined fields rather than blocks;
-kill sites are a dark tint plus a small cross, so a site still reads as a place.
+**The look.** The park is painted as a pixel-art aerial valley from `model.habitat`, using an indexed
+32-colour palette (the picture is always exactly those muted colours, never a smooth gradient). The
+composition is fixed per seed: forest on 30-45 % of the park (the high-quality cells around the hotspots),
+grey cliffs on 8-15 % hugging the forest, golden/green field parcels on at most 30 %, and calm meadow for the
+rest. Cliffs are 3-4 hard rock bands with a dark lower outline and a little scree; fields are irregular
+parcels with hedgerows, and only about 40 % of them carry crop rows (the rows stay within 12 % luminance of
+the parcel); parcels are smaller near the village and larger away from it. The whole scene is hill-shaded
+from the upper left, with lower-right cast shadows, and painted on a padded canvas then cropped so nothing
+clips at the edge. A stream with a wooden bridge runs along the southern edge, a small hamlet of cottages
+surrounds the red-roofed ranger station, and dirt trails connect each of the four entry gates to the
+station. Forest, meadow and field classes follow the habitat grid; **the parcel shapes, hedgerows, rock,
+stream, cottages, trees and trails are scenery** drawn from a small local random generator seeded with the
+park seed (a seed always paints the same valley, the two panes of compare mode share it, and no model random
+stream is touched). Each animal is a 6 x 5 outlined tan deer (two mirrored variants, one per animal, up to 8
+per cell, with a small clearing under the herd). The painted terrain is installed once as a CSS background on
+the map element, outside the auto-refreshing fragment, so the ~40 KB PNG crosses the websocket once per park;
+each frame sends only a small transparent PNG (animals, overlays) plus the vector markers. Risk, threat and
+occupancy are hard-banded and ordered-dithered rather than smooth; kill sites are a dark tint plus a small
+cross, so a site still reads as a place.
+
+![Terrain before/after](docs/terrain_before_after.png)
+
+*Terrain third pass on seeds 0/1/2: the old renderer (top) used 1,800+ colours and fields covered 76 % of the
+park; the new renderer (bottom) uses a 27-colour subset of the 32-colour palette, with forest 42 %, cliffs
+8-11 %, fields 27 % and meadow 21 %. Labelled 4x crops are in `docs/terrain_crops.png`.*
 
 **Colour legend** (also in the legend card).
 
 | Item | Look |
 |---|---|
 | habitat quality | forest = high, meadow = medium, golden/green field parcels = poor; rock, stream, trails and cottages are scenery only |
-| animal | cream sprite with a dark shadow, one per animal, up to 8 per cell |
+| animal | 6 x 5 outlined tan deer, two mirrored variants, one per animal, up to 8 per cell |
 | poacher, SEARCH / HUNT / FLEE | orange / red (larger) / purple circle with a white halo and dark rim; hover for id, kills this trip, cell |
 | ranger team | blue square with its index; dashed blue line and ring = its current target |
 | detection radius | dashed white square around each team: the cells with Chebyshev distance <= `r_detect` |
 | evidence item | yellow diamond |
 | station / entry points | red-roofed station with cottages / wooden gates (hover for the cell) |
-| risk map R (poachers' memory) | crimson heat map with contour lines (switch) |
-| threat map T (rangers' memory) | cyan heat map with contour lines (switch) |
-| team occupancy (`visits`) | pale yellow heat map, log-scaled to the current maximum (switch) |
+| risk map R (poachers' memory) | crimson banded, ordered-dithered heat map (switch) |
+| threat map T (rangers' memory) | cyan banded, ordered-dithered heat map (switch) |
+| team occupancy (`visits`) | pale yellow banded, ordered-dithered heat map, log-scaled to the current maximum (switch) |
 | kill sites | dark red tint plus a small cross on each kill cell (switch) |
 | time-series | animals N, cumulative kills P, arrests A, active poachers, one y-axis each; grey = burn-in, dashed line = tick B + 1 = 101 |
 
@@ -149,25 +162,26 @@ animals during burn-in, same proposed arrivals, and the first tick at which N di
 **Remote machine or Codespaces.** Start the server so it is reachable and forward the port:
 
 ```bash
-solara run src/wildlife/viz/web.py --host 0.0.0.0 --port 8765 --no-open
+streamlit run src/wildlife/viz/web.py --server.address 0.0.0.0 --server.port 8765 --server.headless true
 ```
 
 In a Codespace, open the *Ports* tab (the port is normally forwarded automatically) and open the forwarded
 address; the default private visibility is enough for you. Over SSH use `ssh -L 8765:localhost:8765 user@host`
-(then the server can stay on `localhost`) and browse to http://localhost:8765. (Neither remote route was tested here.) Solara downloads its front-end files from cdn.jsdelivr.net the first time they are
-needed, so the *server* needs internet access once; on a locked-down machine install Solara's bundled copy
-instead: `pip install solara-assets2==1.1.0` (the same files, offline; tested with this app, not part of the extra).
+(then the server can stay on `localhost`) and browse to http://localhost:8765. Streamlit bundles its front-end
+assets in the wheel, so the server needs no CDN access after the install.
 
-**Deploy.** The app is a normal Solara server, so any container host will run it:
+**Deploy.** The app is a normal Streamlit server, so any container host will run it:
 
 ```bash
 docker build -t wildlife-abm .                        # image from this checkout
 docker run --rm -p 7860:7860 wildlife-abm              # then open http://localhost:7860
 ```
 
-The public demo runs on a Hugging Face Docker Space (port 7860). `deploy/push_space.py` uploads the `Dockerfile`,
-`src/` and the two lock files plus the Space README (`deploy/hf-space/README.md`, which carries the
-`sdk: docker` frontmatter), then waits for the build:
+The image runs `streamlit run src/wildlife/viz/web.py --server.address 0.0.0.0 --server.port $PORT
+--server.headless true`; the health endpoint is `/_stcore/health`. The public demo can run on a Hugging Face
+Docker Space (port 7860). `deploy/push_space.py` uploads the `Dockerfile`, `.streamlit/`, `src/` and the two
+lock files plus the Space README (`deploy/hf-space/README.md`, which carries the `sdk: docker` frontmatter),
+then waits for the build:
 
 ```bash
 hf auth login                       # once
@@ -178,19 +192,18 @@ python deploy/push_space.py         # upload and wait; --no-wait to skip waiting
 repository in Render, it reads the file, and the service sleeps after ~15 idle minutes and wakes on the next
 request. The image honours `$PORT`, so the same `Dockerfile` works on Render, Fly, Cloud Run or a plain VPS
 without changes. (Docker Spaces on Hugging Face's free tier now require a PRO plan; static Spaces cannot run a
-Solara kernel.)
+Python server.)
 
 Nothing in the core package or its 48 tests depends on any of these files.
 
-**Notes.** (1) `import mesa.visualization` needs `networkx`, which Mesa 3.5.4's own `viz` extra does not list,
-so the extra here adds it (checked: an environment built from Mesa's list fails on import). (2) Mesa 3.5.4's
-`make_space_component` is deprecated (a `FutureWarning`, an error under this repository's pytest settings) and
-cannot draw the NumPy overlays, agent modes or target lines, and `make_plot_component` uses one y-axis for all
-series, so the panels are custom components. (3) SolaraViz's tab is always titled "Page 0". (4) The palette is
-set through `solara.lab.theme` with the Vuetify 3 colour names (`primary`, `secondary`, `background`, `surface`,
-`error`, `info`, `success`, `warning`); `accent` no longer exists in Vuetify 3, so it is not touched. The app
-forces the light theme at start, and both the light and dark palettes are styled. The badge is hidden with
-Solara's own `theme.show_banner` setting.
+**Notes.** (1) The visualisation is now plain Streamlit: no `mesa.visualization`, no `SolaraViz`, no Vuetify
+front-end and no `make_space_component` (which Mesa 3.5.4 deprecates with a `FutureWarning`, an error under
+this repository's pytest settings). (2) The map, counters and time-series are ordinary HTML/PNG blocks built
+from pure string functions in `web.py`; the tests exercise those functions directly and also run the real app
+headlessly with `streamlit.testing.v1.AppTest`. (3) The terrain is emitted as a CSS background outside the
+auto-refreshing fragment, so an unchanged park is never re-sent; the per-frame payload is the small dynamic
+PNG plus the SVG marker layer. (4) The theme is set in `.streamlit/config.toml` (light, forest green, cream),
+and the same palette is repeated in `APP_CSS` for the cards.
 
 ## Interpretation choices (where the plan is silent or ambiguous)
 
@@ -216,9 +229,12 @@ Please confirm or change these; none affects the structure of the plan.
 - Experiment grid sizes equal the plan's: B0 50, E1 400, E2 800, E3 200, S 880, A1 100. The pilot is **420** runs (the plan budgeted about 300): E1 + E3 + E2 at n = 1 and 6 + zero-ranger, 20 seeds each. Use `--stage` to run fewer.
 - The analysis pipeline was run end to end on a reduced dry run (15 seeds, exploratory parameters, one sensitivity setting). Those numbers are pipeline checks, not results, and are not stored in this package.
 
-- Live visualisation: 29 state-layer and terrain tests (no Solara) and 34 Solara tests (headless rendering of every component
-  and of a `SolaraViz` page) pass; the app was also driven in headless Chromium (Play, Pause, Step, Reset, policy and seed, overlay
-  switches, both pages) with no browser or server errors. The 48 core tests are unchanged and pass without the `viz` extra.
+- Live visualisation: 35 state-layer and terrain tests (no Streamlit) and 29 Streamlit tests (the pure HTML
+  renderers plus headless `AppTest` runs of the real app, Live and Compare) pass; the app was also driven in
+  headless Chromium (Play, Pause, Step, Reset, deep-linked policy and seed, both pages) with no browser or
+  server errors. The terrain tests assert the 32-colour palette, forest 30-45 %, cliffs 8-15 %, fields
+  <= 30 %, `corr(forest, habitat) > 0.5`, parcel-area CV >= 0.5, straight forest edges under 1.5 cells, the
+  6 x 5 deer and the banded overlays. The 48 core tests are unchanged and pass without the `viz` extra.
 
 ## Not included
 

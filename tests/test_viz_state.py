@@ -1,4 +1,4 @@
-"""Tests of wildlife.viz.state, the pure extraction layer. They need neither Solara nor mesa.visualization.
+"""Tests of wildlife.viz.state, the pure extraction layer. They need neither Streamlit nor Mesa's visualisation.
 
 The run-through test is the important one: driving a model through the state layer (step + extract on
 EVERY tick) must leave every random stream and every output exactly where a plain ``ParkModel.run()`` does.
@@ -35,21 +35,21 @@ def _imports(path: Path) -> set[str]:
     return out
 
 
-def test_core_package_never_imports_solara_or_mesa_visualization():
+def test_core_package_never_imports_streamlit_or_mesa_visualization():
     offenders = []
     for f in SRC.rglob("*.py"):
         rel = f.relative_to(SRC)
         if rel.parts[0] == "viz" and rel.name in ("web.py", "compare.py"):
-            continue                                   # the two Solara apps, by design
+            continue                                   # the two Streamlit pages, by design
         for name in _imports(f):
-            if name.split(".")[0] in ("solara", "reacton", "altair") or name.startswith("mesa.visualization"):
+            if name.split(".")[0] in ("streamlit", "solara", "reacton", "altair") or name.startswith("mesa.visualization"):
                 offenders.append((str(rel), name))
     assert offenders == []
 
 
-def test_importing_state_does_not_load_solara():
+def test_importing_state_does_not_load_streamlit():
     code = ("import sys, wildlife.viz.state, wildlife.viz.terrain;"
-            "bad=[m for m in sys.modules if m.split('.')[0] in ('solara','reacton','altair')"
+            "bad=[m for m in sys.modules if m.split('.')[0] in ('streamlit','solara','reacton','altair')"
             " or m.startswith('mesa.visualization')];"
             "assert not bad, bad")
     env = {**os.environ, "PYTHONPATH": str(SRC.parent)}

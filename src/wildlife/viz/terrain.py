@@ -1,13 +1,20 @@
-"""Pixel-art rendering of the park (pure NumPy and the standard library: no Solara, no Mesa).
+"""Pixel-art rendering of the park (pure NumPy and the standard library: no Streamlit, no Mesa).
 
-The map is painted as an illustrated aerial valley instead of a plain heat-map:
+The map is painted as an illustrated aerial valley instead of a plain heat-map. It is built as an *index
+image* into a fixed 32-colour palette, so every pixel of the static terrain is one of those colours (no
+continuous shading, no anti-aliasing, no stray colours). The composition follows the reference valley:
 
-  * the STATIC terrain (``paint_terrain``) is painted once per park from ``model.habitat`` and cached:
-    forested hills where habitat quality is high, a valley floor of irregular golden/green field parcels
-    with hedgerows, grey rock outcrops on the high ground, a stream along the southern edge, dirt trails
-    from every entry point to the ranger station, a red-roofed station hamlet and wooden entry gates;
-  * the DYNAMIC layer (``paint_dynamic``) is a transparent PNG holding the animals (one small sprite per
-    animal, up to ``MAX_SPRITES`` per cell) and the optional risk / threat / occupancy / kill overlays.
+  * forest covers 30-45 % of the park, on the high-habitat cells and the corners;
+  * cliffs cover 8-15 %, hugging the forest and drawn as 3-4 hard rock bands with a dark lower outline and
+    a little scree at the foot;
+  * fields cover at most 30 %, as irregular parcels with hedgerows; only about 40 % of parcels carry crop
+    rows, and those rows differ from the parcel by <= 12 % luminance;
+  * meadow is the calm remainder.
+
+The STATIC terrain (``paint_terrain``) is painted once per park from ``model.habitat`` and cached. The
+DYNAMIC layer (``paint_dynamic``) is a transparent PNG holding the animals (a 6 x 5 outlined tan deer, two
+mirrored variants, up to ``MAX_SPRITES`` per cell) and the optional risk / threat / occupancy / kill
+overlays, which are banded and ordered-dithered rather than smooth.
 
 Everything that looks random (noise, parcel shapes, tree placement, trail wobble, sprite jitter inside a
 cell) comes from a LOCAL ``numpy.random.default_rng`` seeded with the park seed, or from fixed hashes: it
@@ -35,33 +42,91 @@ from wildlife.viz import state
 
 SCALE = 9                    # pixels per park cell: a 40 x 40 park is a 360 x 360 picture
 MAX_SPRITES = 8              # animals drawn per cell (more animals in a cell just saturate)
+PAD = 14                     # paint on a padded canvas, then crop, so sprites never clip at the edge
+
+# ------------------------------------------------------------------------------------ the 32 colours
+# Muted, low-saturation valley colours measured from the reference image. Keep this list at 32 entries:
+# the renderer paints indices into it, never blended RGB, so the picture cannot exceed the palette.
+_HEX = [
+    "#10150c",  # 0  forest, near-black
+    "#182012",  # 1  forest, dark
+    "#222c17",  # 2  forest, mid
+    "#2f3b1e",  # 3  forest, light
+    "#3e4c27",  # 4  forest, highlight / tree tip
+    "#6d7745",  # 5  meadow, dark
+    "#7e884f",  # 6  meadow, mid
+    "#939c5d",  # 7  meadow, light
+    "#a7ae6c",  # 8  meadow, highlight
+    "#ab9d4d",  # 9  field, dark gold
+    "#bcae57",  # 10 field, gold
+    "#c9bb63",  # 11 field, light gold
+    "#d6c873",  # 12 field, pale gold
+    "#8f9a4a",  # 13 field, green
+    "#5f6557",  # 14 rock, dark
+    "#7b8170",  # 15 rock, mid
+    "#9aa08a",  # 16 rock, light
+    "#b9bda6",  # 17 rock, pale
+    "#d7dac4",  # 18 rock, highlight / trail centre
+    "#c2b184",  # 19 trail
+    "#94825c",  # 20 trail edge / wood highlight / bank
+    "#7d9089",  # 21 water
+    "#a7b5ab",  # 22 water, light
+    "#5d6e68",  # 23 water, dark
+    "#8a3b2e",  # 24 roof
+    "#b2523d",  # 25 roof, lit
+    "#d9d2ba",  # 26 wall / deer highlight
+    "#4a3a28",  # 27 wood / door / deer outline
+    "#e6dcb6",  # 28 deer body
+    "#e0245e",  # 29 risk overlay
+    "#19d3e6",  # 30 threat overlay
+    "#fff2b0",  # 31 occupancy overlay
+]
+
+F0, F1, F2, F3, F4 = 0, 1, 2, 3, 4
+M0, M1, M2, M3 = 5, 6, 7, 8
+G0, G1, G2, G3, G4 = 9, 10, 11, 12, 13
+R0, R1, R2, R3, R4 = 14, 15, 16, 17, 18
+TRAIL, TRAIL_EDGE, WATER, WATER_HI, WATER_LO = 19, 20, 21, 22, 23
+ROOF, ROOF_HI, WALL, WOOD, DEER = 24, 25, 26, 27, 28
+RISK, THREAT, VISITS = 29, 30, 31
+KILLS = F0
+
+_FOREST = np.array([F0, F1, F2, F3], dtype=np.int16)
+_MEADOW = np.array([M0, M1, M2, M3], dtype=np.int16)
+_FIELD = np.array([G0, G1, G2, G3, G4], dtype=np.int16)
+_ROCK = np.array([R0, R1, R2, R3, R4], dtype=np.int16)
+_FIELD_DARK = {G0: G0, G1: G0, G2: G1, G3: G2, G4: G4}
+
+# Public mapping used by the legend and the tests. Every value points into ``_HEX``; the number of unique
+# colours across the whole mapping is exactly 32.
+PALETTE = {
+    "forest": [_HEX[F0], _HEX[F1], _HEX[F2], _HEX[F3], _HEX[F4]],
+    "meadow": [_HEX[M0], _HEX[M1], _HEX[M2], _HEX[M3]],
+    "gold": [_HEX[G0], _HEX[G1], _HEX[G2], _HEX[G3], _HEX[G4]],
+    "rock": [_HEX[R0], _HEX[R1], _HEX[R2], _HEX[R3], _HEX[R4]],
+    "trail": _HEX[TRAIL], "trail_edge": _HEX[TRAIL_EDGE], "trail_light": _HEX[R4],
+    "tree_hi": _HEX[F4], "tree_mid": _HEX[F3], "tree_lo": _HEX[F0], "tree_shadow": _HEX[F0],
+    "bush_hi": _HEX[M3], "bush_mid": _HEX[F4], "bush_lo": _HEX[F2],
+    "wall": _HEX[WALL], "wall_shade": _HEX[TRAIL_EDGE], "roof": _HEX[ROOF], "roof_hi": _HEX[ROOF_HI],
+    "roof_lo": _HEX[WOOD], "door": _HEX[WOOD], "ground": _HEX[M1],
+    "wood": _HEX[WOOD], "wood_hi": _HEX[TRAIL_EDGE],
+    "water": _HEX[WATER], "water_hi": _HEX[WATER_HI], "water_lo": _HEX[WATER_LO], "bank": _HEX[TRAIL_EDGE],
+    "animal": _HEX[DEER], "animal_shadow": _HEX[WOOD],
+    "risk": _HEX[RISK], "threat": _HEX[THREAT], "visits": _HEX[VISITS], "kills": _HEX[KILLS],
+}
 
 
 def _rgb(hex_colour: str) -> np.ndarray:
     h = hex_colour.lstrip("#")
-    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], dtype=np.float64)
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], dtype=np.uint8)
 
 
-# Palette taken from the reference landscape: deep conifer greens, meadow, ripe-field golds, grey cliffs,
-# a pale dirt trail, a red roof and a blue-grey stream.
-PALETTE = {
-    "forest": ["#142417", "#1b2f1c", "#243c22", "#2e4a28", "#3a592f"],
-    "meadow": ["#5c7f3c", "#6d9145", "#7fa24e", "#91b258"],
-    "gold": ["#b99a37", "#cfb049", "#dfc45e", "#ead677"],
-    "rock": ["#3f443f", "#4f544d", "#61665d", "#74786d", "#898b7d", "#a3a294", "#c2bfae"],
-    "trail": "#b09c6c", "trail_edge": "#7b6a46", "trail_light": "#c9b78b",
-    "tree_hi": "#6c9a4c", "tree_mid": "#3e6c36", "tree_lo": "#244222", "tree_shadow": "#101c12",
-    "bush_hi": "#9bc255", "bush_mid": "#6f9c3e", "bush_lo": "#3f6a2e",
-    "wall": "#ebdfc4", "wall_shade": "#bfae8a", "roof": "#b4392c", "roof_hi": "#d9594a", "roof_lo": "#7b2219",
-    "door": "#3a2a1d", "ground": "#bda877",
-    "wood": "#6b4a2b", "wood_hi": "#9a7142",
-    "water": "#4e7f8a", "water_hi": "#75a7ad", "water_lo": "#315b66", "bank": "#8c8064",
-    # dynamic layer
-    "animal": "#f6ecc9", "animal_shadow": "#33210f",
-    "risk": "#e0245e", "threat": "#19d3e6", "visits": "#fff2b0", "kills": "#2a0505",
-}
+_PAL = np.stack([_rgb(c) for c in _HEX])                 # (32, 3) uint8
+_PAL_F = _PAL.astype(np.float64) / 255.0
 
-_P = {k: ([_rgb(c) for c in v] if isinstance(v, list) else _rgb(v)) for k, v in PALETTE.items()}
+# Class codes returned by ``class_map``.
+MEADOW, FOREST, FIELD, CLIFF = 0, 1, 2, 3
+CLASS_NAMES = ("meadow", "forest", "field", "cliff")
 
 
 @dataclass(frozen=True)
@@ -85,7 +150,7 @@ def _resample_axis(a: np.ndarray, n_out: int, axis: int, smooth: bool = False) -
     p = (np.arange(n_out) + 0.5) * (n / n_out) - 0.5
     fl = np.floor(p)
     i0 = np.clip(fl.astype(int), 0, n - 1)
-    i1 = np.clip(fl.astype(int) + 1, 0, n - 1)          # both indices clipped separately: constant beyond the ends
+    i1 = np.clip(fl.astype(int) + 1, 0, n - 1)
     f = np.clip(p - fl, 0.0, 1.0)
     if smooth:
         f = f * f * (3.0 - 2.0 * f)
@@ -97,6 +162,19 @@ def _resample_axis(a: np.ndarray, n_out: int, axis: int, smooth: bool = False) -
 
 def _upsample(a: np.ndarray, h: int, w: int, smooth: bool = False) -> np.ndarray:
     return _resample_axis(_resample_axis(a, h, 0, smooth), w, 1, smooth)
+
+
+def _box_blur(a: np.ndarray, r: int) -> np.ndarray:
+    """Separable moving average with edge padding (no SciPy)."""
+    k = 2 * r + 1
+    p = np.pad(a, ((r, r), (0, 0)), mode="edge")
+    c = np.cumsum(p, axis=0, dtype=np.float64)
+    c = np.vstack([np.zeros((1, c.shape[1])), c])
+    a = (c[k:] - c[:-k]) / k
+    p = np.pad(a, ((0, 0), (r, r)), mode="edge")
+    c = np.cumsum(p, axis=1, dtype=np.float64)
+    c = np.hstack([np.zeros((c.shape[0], 1)), c])
+    return (c[:, k:] - c[:, :-k]) / k
 
 
 def _value_noise(rng, h: int, w: int, wavelength: float, octaves: int = 3) -> np.ndarray:
@@ -121,9 +199,69 @@ def _hash2(ix: np.ndarray, iy: np.ndarray, salt: int = 0) -> np.ndarray:
     return (h & np.uint64(0xFFFFFF)).astype(np.float64) / float(0x1000000)
 
 
-def _pick(palette: list[np.ndarray], idx: np.ndarray) -> np.ndarray:
-    pal = np.stack(palette)
-    return pal[np.clip(idx, 0, len(palette) - 1)]
+_BAYER = np.array([[0, 8, 2, 10],
+                   [12, 4, 14, 6],
+                   [3, 11, 1, 9],
+                   [15, 7, 13, 5]], dtype=float) / 16.0
+
+
+def _dither(h: int, w: int) -> np.ndarray:
+    return _BAYER[np.arange(h)[:, None] % 4, np.arange(w)[None, :] % 4]
+
+
+def _dilate(mask: np.ndarray, r: int = 1) -> np.ndarray:
+    out = mask.copy()
+    for dr in range(-r, r + 1):
+        for dc in range(-r, r + 1):
+            out |= np.roll(np.roll(mask, dr, axis=0), dc, axis=1)
+    return out
+
+
+def _erode(mask: np.ndarray, r: int = 1) -> np.ndarray:
+    out = mask.copy()
+    for dr in range(-r, r + 1):
+        for dc in range(-r, r + 1):
+            out &= np.roll(np.roll(mask, dr, axis=0), dc, axis=1)
+    return out
+
+
+def _drop_small(mask: np.ndarray, min_size: int = 40) -> np.ndarray:
+    """Remove connected blobs smaller than ``min_size`` pixels (pure NumPy; keeps the map free of specks)."""
+    H, W = mask.shape
+    seen = np.zeros_like(mask, bool)
+    out = np.zeros_like(mask, bool)
+    ys, xs = np.nonzero(mask)
+    for y0, x0 in zip(ys, xs):
+        if seen[y0, x0]:
+            continue
+        stack = [(int(y0), int(x0))]
+        seen[y0, x0] = True
+        comp = []
+        while stack:
+            y, x = stack.pop()
+            comp.append((y, x))
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < H and 0 <= nx < W and mask[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    stack.append((ny, nx))
+        if len(comp) >= min_size:
+            for y, x in comp:
+                out[y, x] = True
+    return out
+
+
+def _shift_group(idx: np.ndarray, mask: np.ndarray, group: np.ndarray, delta) -> None:
+    """Move the palette index of every masked pixel up/down inside its own colour group."""
+    if not mask.any():
+        return
+    g = np.asarray(group)
+    rank = np.searchsorted(g, idx[mask])
+    if np.ndim(delta):
+        rank = rank + np.asarray(delta)[mask]
+    else:
+        rank = rank + int(delta)
+    idx[mask] = g[np.clip(rank, 0, len(g) - 1)]
 
 
 # ------------------------------------------------------------------------------------ sprites
@@ -140,48 +278,21 @@ _CONIFER_SMALL = ["..h..",
                   ".hmmd",
                   "hmmmd",
                   "..d.."]
-_BROAD = [".hhm..",
-          "hmmmmd",
-          "hmmmmd",
-          ".mdd..",
-          "..d..."]
 _BUSH = [".hhm.",
          "hhmmd",
          "hmmmd",
          ".mdd."]
+_CROWN = [".h.",
+          "hmd",
+          ".d."]
 
-
-def _sprite(template: list[str], colours: dict[str, np.ndarray]):
-    h, w = len(template), len(template[0])
-    mask = np.zeros((h, w), bool)
-    rgb = np.zeros((h, w, 3))
-    for r, row in enumerate(template):
-        for c, ch in enumerate(row):
-            if ch in colours:
-                mask[r, c] = True
-                rgb[r, c] = colours[ch]
-    return mask, rgb
-
-
-def _paste(img: np.ndarray, top: int, left: int, mask: np.ndarray, rgb: np.ndarray) -> None:
-    h, w = mask.shape
-    r0, c0 = max(top, 0), max(left, 0)
-    r1, c1 = min(top + h, img.shape[0]), min(left + w, img.shape[1])
-    if r1 <= r0 or c1 <= c0:
-        return
-    m = mask[r0 - top:r1 - top, c0 - left:c1 - left]
-    img[r0:r1, c0:c1][m] = rgb[r0 - top:r1 - top, c0 - left:c1 - left][m]
-
-
-def _shade(img: np.ndarray, top: int, left: int, mask: np.ndarray, amount: float) -> None:
-    h, w = mask.shape
-    r0, c0 = max(top, 0), max(left, 0)
-    r1, c1 = min(top + h, img.shape[0]), min(left + w, img.shape[1])
-    if r1 <= r0 or c1 <= c0:
-        return
-    m = mask[r0 - top:r1 - top, c0 - left:c1 - left]
-    img[r0:r1, c0:c1][m] *= amount
-
+# 6 x 5 outlined tan deer, head/antlers at the upper right. The mirrored variant is its row reversal.
+_DEER_R = ["...oo.",
+           "..otoo",
+           ".otttt",
+           "otltto",
+           ".o..o."]
+_DEER_L = [row[::-1] for row in _DEER_R]
 
 _STATION = ["..........rr......",
             ".........rRRr.....",
@@ -217,6 +328,158 @@ _BRIDGE = ["..wwwwwwwwwwww..",
            "..wwwwwwwwwwww.."]
 
 
+def _sprite(template: list[str], colours: dict[str, int]) -> tuple[np.ndarray, np.ndarray]:
+    h, w = len(template), len(template[0])
+    mask = np.zeros((h, w), bool)
+    vals = np.zeros((h, w), np.int16)
+    for r, row in enumerate(template):
+        for c, ch in enumerate(row):
+            if ch in colours:
+                mask[r, c] = True
+                vals[r, c] = colours[ch]
+    return mask, vals
+
+
+def _paste_idx(img: np.ndarray, top: int, left: int, mask: np.ndarray, vals: np.ndarray) -> None:
+    h, w = mask.shape
+    r0, c0 = max(top, 0), max(left, 0)
+    r1, c1 = min(top + h, img.shape[0]), min(left + w, img.shape[1])
+    if r1 <= r0 or c1 <= c0:
+        return
+    m = mask[r0 - top:r1 - top, c0 - left:c1 - left]
+    v = vals[r0 - top:r1 - top, c0 - left:c1 - left]
+    img[r0:r1, c0:c1][m] = v[m]
+
+
+# ------------------------------------------------------------------------------------ composition
+def _composition(habitat: np.ndarray, seed: int = 0, station: tuple[int, int] = (20, 20)) -> dict:
+    """Pixel-resolution land-cover masks on a padded canvas, plus the field parcels.
+
+    Quantile thresholds on smooth scores give the target shares without any hard-coded geometry: forest
+    follows the high-habitat cells, cliffs hug the forest, fields fill the low, flat valley floor, and the
+    remainder is meadow. A fine noise term makes the forest edge ragged instead of axis-aligned.
+    """
+    hab = state.to_display(np.clip(np.asarray(habitat, float), 0.0, 1.0), top_origin=True)   # row 0 = top
+    Hc, Wc = hab.shape
+    H, W = Hc * SCALE, Wc * SCALE
+    pc = int(np.ceil(PAD / SCALE)) + 1
+    habp = np.pad(hab, pc, mode="edge")
+    Hp, Wp = habp.shape[0] * SCALE, habp.shape[1] * SCALE
+    off = pc * SCALE - PAD
+    yy, xx = np.mgrid[0:Hp, 0:Wp]
+    rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, 20260131])
+
+    hup = _upsample(habp, Hp, Wp, smooth=True)
+    hs = _box_blur(_box_blur(hup, 18), 18)
+    n_big = _value_noise(rng, Hp, Wp, 120, 3)
+    n_mid = _value_noise(rng, Hp, Wp, 46, 3)
+    n_fine = _value_noise(rng, Hp, Wp, 9, 2)
+    n_rag = _value_noise(rng, Hp, Wp, 3, 1)
+    n_rag2 = _value_noise(rng, Hp, Wp, 3, 1)
+    n_micro = rng.random((Hp, Wp))
+
+    cx0, cy0 = pc * SCALE + W / 2.0, pc * SCALE + H / 2.0
+    bowl = 1.0 - np.sqrt(((xx - cx0) / (W / 2.0)) ** 2 + ((yy - cy0) / (H / 2.0)) ** 2) / 1.414
+    elev = 0.56 * hs + 0.26 * n_big + 0.12 * n_mid + 0.10 * bowl
+    gy, gx = np.gradient(elev)
+    slope = np.hypot(gx, gy)
+    sn = slope / (np.percentile(slope, 98) + 1e-9)
+
+    # --- land cover (target: forest 42 %, cliff 10 %, field 27 %, meadow 21 %) -----------------------
+    # Quantiles are measured on the *interior* (the padded canvas is only a painting margin), so the
+    # visible shares are the target shares and do not drift with the seed.
+    inside = np.zeros((Hp, Wp), bool)
+    inside[off:off + H, off:off + W] = True
+    fs = 0.92 * hs + 0.20 * n_big + 0.10 * n_mid + 0.08 * sn + 0.05 * (n_fine - 0.5) + 0.08 * (n_rag - 0.5)
+    forest = fs >= np.quantile(fs[inside], 0.58)
+    near = _box_blur(forest.astype(float), 16)
+    cs = 0.50 * sn + 0.30 * elev + 0.20 * n_mid + 0.55 * near
+    cand = ~forest
+    ci = cand & inside
+    ci_frac = ci.sum() / inside.sum()
+    cliff = cand & (cs >= np.quantile(cs[ci], 1.0 - 0.12 / float(ci_frac)))
+    cliff = _box_blur(cliff.astype(float), 1) > 0.5                 # drop isolated specks, keep the bands
+    cliff = _dilate(_erode(cliff, 2), 2)                            # remove small outcrops, keep the massifs
+    cliff = _drop_small(cliff, 70)                                  # no free-floating pebbles
+    cliff &= ~forest
+    cand2 = ~forest & ~cliff
+    c2 = cand2 & inside
+    c2_frac = c2.sum() / inside.sum()
+    gs = 0.44 * (1 - hs) + 0.24 * (1 - elev) + 0.40 * n_big + 0.06 * n_mid + 0.05 * (n_fine - 0.5)
+    gs = _box_blur(gs, 3)                                          # larger, calmer field regions
+    field = cand2 & (gs >= np.quantile(gs[c2], 1.0 - 0.27 / float(c2_frac)))
+    meadow = ~(forest | cliff | field)
+
+    # --- field parcels: more, smaller parcels near the village; fewer, larger ones far away -----------
+    sx = pc * SCALE + (station[0] + 0.5) * SCALE
+    sy = pc * SCALE + (Hc - 1 - station[1] + 0.5) * SCALE
+    n_cand = 5000
+    px = rng.uniform(0, Wp, n_cand)
+    py = rng.uniform(0, Hp, n_cand)
+    dist = np.hypot(px - sx, py - sy)
+    density = 0.006 + 0.055 * np.exp(-dist / (0.30 * Wp))
+    keep = rng.random(n_cand) < density
+    sites = np.stack([px[keep], py[keep]], axis=1)
+    n_sites = len(sites)
+    tones = rng.choice(len(_FIELD), n_sites, p=[0.22, 0.30, 0.26, 0.10, 0.12])
+    stripe = rng.random(n_sites) < 0.40
+    angle = rng.uniform(0.0, math.pi, n_sites)
+    period = rng.uniform(5.0, 9.0, n_sites)
+    phase = rng.uniform(0.0, 2.0 * math.pi, n_sites)
+
+    # wavy Voronoi boundaries
+    vx = xx + 8.0 * (n_fine - 0.5) + 3.0 * (n_rag - 0.5)
+    vy = yy + 8.0 * (n_fine - 0.5) + 3.0 * (n_rag2 - 0.5)
+    best = np.full((Hp, Wp), np.inf)
+    second = np.full((Hp, Wp), np.inf)
+    pid = np.full((Hp, Wp), -1, dtype=np.int16)
+    for i, (ax, ay) in enumerate(sites):
+        d = (vx - ax) ** 2 + (vy - ay) ** 2
+        closer = d < best
+        second = np.where(closer, best, np.minimum(second, d))
+        best = np.where(closer, d, best)
+        pid[closer] = i
+    edge_dist = np.sqrt(second) - np.sqrt(best)
+
+    return dict(hab=hab, Hc=Hc, Wc=Wc, H=H, W=W, Hp=Hp, Wp=Wp, pc=pc, off=off,
+                forest=forest, cliff=cliff, field=field, meadow=meadow,
+                hs=hs, elev=elev, gx=gx, gy=gy, slope=slope,
+                n_big=n_big, n_mid=n_mid, n_fine=n_fine, n_rag=n_rag, n_micro=n_micro,
+                parcel_id=pid, edge_dist=edge_dist, sites=sites,
+                tones=tones, stripe=stripe, angle=angle, period=period, phase=phase)
+
+
+def _crop(a: np.ndarray, d: dict) -> np.ndarray:
+    o, H, W = d["off"], d["H"], d["W"]
+    return a[o:o + H, o:o + W]
+
+
+def class_map(habitat: np.ndarray, seed: int = 0, station: tuple[int, int] = (20, 20)) -> np.ndarray:
+    """Land-cover classes at park-cell resolution: 0 meadow, 1 forest, 2 field, 3 cliff.
+
+    The painted picture is a supersampled version of this map, so the shares and the habitat correlation
+    can be checked without decoding the PNG.
+    """
+    d = _composition(habitat, seed, station)
+    labels = np.zeros((d["Hp"], d["Wp"]), np.uint8)
+    labels[d["forest"]] = FOREST
+    labels[d["field"]] = FIELD
+    labels[d["cliff"]] = CLIFF
+    # sample the centre of each cell: the painted picture is a supersampled version of this map, so the
+    # shares match the painting instead of being biased by majority voting on a fragmented edge.
+    o, H, W, S = d["off"], d["H"], d["W"], SCALE
+    cm = labels[o + S // 2:o + H:S, o + S // 2:o + W:S]          # [row, col], row 0 = top
+    return np.ascontiguousarray(cm[::-1].T)                       # [x, y], origin lower-left (model convention)
+
+
+def parcel_areas(habitat: np.ndarray, seed: int = 0, station: tuple[int, int] = (20, 20)) -> np.ndarray:
+    """Pixel area of every field parcel that is actually visible (for the parcel-size test)."""
+    d = _composition(habitat, seed, station)
+    ids = d["parcel_id"][d["field"]]
+    ids = ids[ids >= 0]
+    return np.bincount(ids, minlength=len(d["sites"]))[1:].astype(float)
+
+
 # ------------------------------------------------------------------------------------ the static terrain
 def _trail_points(rng, a: tuple[float, float], b: tuple[float, float], n: int = 320) -> tuple[np.ndarray, np.ndarray]:
     """A gently meandering path from ``a`` to ``b`` (pixel x, y), pinned at both ends."""
@@ -229,7 +492,7 @@ def _trail_points(rng, a: tuple[float, float], b: tuple[float, float], n: int = 
     wob = np.zeros(n)
     for k in range(1, 4):
         wob += rng.uniform(0.4, 0.9) / k * np.sin(2 * math.pi * (k * 0.7 + rng.uniform(0, 0.4)) * t + rng.uniform(0, 6.28))
-    wob *= 16.0 * np.sin(math.pi * t) ** 0.8                           # zero wobble at both ends
+    wob *= 16.0 * np.sin(math.pi * t) ** 0.8
     return x + nx * wob, y + ny * wob
 
 
@@ -242,251 +505,184 @@ def _stamp_path(mask: np.ndarray, px, py, radius: float, xx, yy) -> None:
             mask[r0:r1, c0:c1] |= sub
 
 
-def _voronoi(xx, yy, sites):
-    """Nearest-site field and distance to the second-nearest site (for hedgerow boundaries)."""
-    H, W = xx.shape
-    best = np.full((H, W), np.inf, dtype=np.float32)
-    second = np.full((H, W), np.inf, dtype=np.float32)
-    idx = np.zeros((H, W), dtype=np.int32)
-    for i, (sx, sy) in enumerate(sites):
-        d = ((xx - sx) ** 2 + (yy - sy) ** 2).astype(np.float32)
-        closer = d < best
-        second = np.where(closer, best, np.minimum(second, d))
-        best = np.where(closer, d, best)
-        idx[closer] = i
-    return idx, np.sqrt(second) - np.sqrt(best)
-
-
-_BAYER = np.array([[0, 8, 2, 10],
-                   [12, 4, 14, 6],
-                   [3, 11, 1, 9],
-                   [15, 7, 13, 5]], dtype=float) / 16.0
-
-
-def _dither(xx, yy):
-    return _BAYER[yy % 4, xx % 4]
+def _ellipse(cy: float, cx: float, ry: float, rx: float, H: int, W: int):
+    """Slices and a boolean ellipse mask for a small painted patch."""
+    r0, r1 = max(int(cy - ry), 0), min(int(cy + ry) + 1, H)
+    c0, c1 = max(int(cx - rx), 0), min(int(cx + rx) + 1, W)
+    rs, cs = slice(r0, r1), slice(c0, c1)
+    yy, xx = np.mgrid[r0:r1, c0:c1]
+    m = ((yy - cy) / max(ry, 0.5)) ** 2 + ((xx - cx) / max(rx, 0.5)) ** 2 <= 1.0
+    return rs, cs, m
 
 
 def paint_terrain(habitat: np.ndarray, station: tuple[int, int], entry_points, seed: int = 0) -> np.ndarray:
     """RGB uint8 picture ``[H*SCALE, W*SCALE, 3]`` (row 0 = top) of the park for this habitat grid."""
     S = SCALE
-    hab = state.to_display(np.clip(np.asarray(habitat, float), 0.0, 1.0), top_origin=True)    # [row, col], row 0 = top
-    Hc, Wc = hab.shape
-    H, W = Hc * S, Wc * S
-    rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, 20260131])                          # LOCAL generator: model streams untouched
-    yy, xx = np.mgrid[0:H, 0:W]
-    dith = _dither(xx, yy)
+    d = _composition(habitat, seed, station)
+    Hp, Wp, H, W, pc, off = d["Hp"], d["Wp"], d["H"], d["W"], d["pc"], d["off"]
+    forest, cliff, field, meadow = d["forest"], d["cliff"], d["field"], d["meadow"]
+    yy, xx = np.mgrid[0:Hp, 0:Wp]
+    dith = _dither(Hp, Wp)
+    art = np.random.default_rng([int(seed) & 0xFFFFFFFF, 20260132])
+    idx = np.full((Hp, Wp), M1, dtype=np.int16)
 
-    hup = _upsample(hab, H, W, smooth=True)
-    n_big = _value_noise(rng, H, W, 110, 3)
-    n_mid = _value_noise(rng, H, W, 38, 3)
-    n_fine = _value_noise(rng, H, W, 11, 2)
-    n_micro = rng.random((H, W))
+    # --- meadow: calm, banded grass ---------------------------------------------------------------
+    mead_t = np.clip(0.40 * d["n_mid"] + 0.35 * d["n_big"] + 0.25 * d["n_fine"], 0, 0.999)
+    idx[meadow] = _MEADOW[np.floor(mead_t * len(_MEADOW)).astype(int)][meadow]
 
-    # --- domain warp: break the radial Gaussian habitat into organic ridges and valleys ----------------
-    wx = np.clip((xx + 24 * (n_mid - 0.5) + 10 * (n_fine - 0.5)).astype(int), 0, W - 1)
-    wy = np.clip((yy + 24 * (n_big - 0.5) + 10 * (n_fine - 0.5)).astype(int), 0, H - 1)
-    hw = hup[wy, wx]
+    # --- fields: irregular parcels, hedgerows, and crop rows on about 40 % of parcels --------------
+    pid, edge = d["parcel_id"], d["edge_dist"]
+    base = _FIELD[d["tones"]]
+    for i in range(len(d["sites"])):
+        m = field & (pid == i)
+        if not m.any():
+            continue
+        b = int(base[i])
+        idx[m] = b
+        if d["stripe"][i] and b != G4:
+            u = xx * math.cos(d["angle"][i]) + yy * math.sin(d["angle"][i])
+            rows = np.sin(2.0 * math.pi * u / d["period"][i] + d["phase"][i]) > 0.15
+            idx[m & rows] = _FIELD_DARK[b]
+        elif not d["stripe"][i]:
+            idx[m & (d["n_micro"] > 0.90)] = _FIELD_DARK[b]         # sparse stubble, not a checkerboard
+    hedge = field & (edge < 1.25)
+    idx[hedge] = F3
+    idx[hedge & (d["n_micro"] > 0.72)] = F2
 
-    # --- elevation: high habitat is upland; a soft bowl keeps the middle a valley floor ---------------
-    bowl = 1.0 - np.sqrt(((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 1.414
-    elev = 0.62 * hw + 0.30 * n_big + 0.12 * n_mid + 0.10 * bowl
-    gy, gx = np.gradient(elev)
-    slope = np.hypot(gx, gy)
+    # --- rock: 3-4 hard bands, a dark lower/right outline, a lit top edge and a little scree --------
+    if cliff.any():
+        lo, hi = np.percentile(d["elev"][cliff], [4, 96])
+        band_t = np.clip((d["elev"] - lo) / (hi - lo + 1e-9)
+                         + 0.16 * (d["n_mid"] - 0.5) + 0.12 * (d["n_fine"] - 0.5), 0, 0.999)
+        band = np.clip(np.floor(band_t * 4).astype(int), 0, 3)
+        idx[cliff] = _ROCK[band][cliff]
+        light = d["gx"] * 0.7 + d["gy"] * 0.7
+        idx[cliff & (band == 3) & (light > 0.004)] = R4
+        top = cliff & ~np.roll(cliff, 1, axis=0)
+        bottom = cliff & ~np.roll(cliff, -1, axis=0)
+        right = cliff & ~np.roll(cliff, -1, axis=1)
+        idx[top & (d["n_micro"] > 0.25)] = R4
+        idx[(bottom | right)] = F2
+        idx[bottom & (d["n_micro"] > 0.55)] = F1
+        # scree: a few loose stones just below the cliff foot
+        foot = np.roll(cliff, 1, axis=0) & ~cliff
+        scree = foot & (meadow | field) & (d["n_micro"] > 0.72)
+        idx[scree] = R1
 
-    # --- land cover -----------------------------------------------------------------------------------
-    forest_d = _smoothstep(0.28, 0.68, hw + 0.16 * (n_mid - 0.5) + 0.06 * (n_fine - 0.5))
-    rim = np.minimum(np.minimum(xx, W - 1 - xx), np.minimum(yy, H - 1 - yy)) < 22
-    rock_score = 0.52 * elev + 0.30 * n_mid + 0.26 * slope + 0.10 * (n_fine - 0.5)
-    rock = ((rock_score > 0.43) & (hw > 0.24) & (elev > 0.36)
-            & (hw < 0.70) & (rim | (slope > 0.0055)))
-    forest = ((forest_d > 0.44) | (rim & (n_big > 0.44))) & ~rock
-    forest_d = np.where(forest, np.maximum(forest_d, 0.52), forest_d)
-    field = (~forest) & (~rock) & (hw < 0.50) & (elev < 0.72)
-    meadow = (~forest) & (~rock) & (~field)
+    # --- forest: dark mottled canopy with many small conifer crowns ---------------------------------
+    for_t = np.clip(0.32 * d["hs"] + 0.38 * d["n_mid"] + 0.22 * d["n_fine"] + 0.08 * d["n_micro"], 0, 0.999)
+    idx[forest] = _FOREST[np.floor(for_t * len(_FOREST)).astype(int)][forest]
 
-    img = np.zeros((H, W, 3))
+    # --- hillshade: choose a darker/lighter palette entry, never blend colours ----------------------
+    light = d["gx"] * 0.7 + d["gy"] * 0.7
+    shade = np.floor(np.clip(0.5 + 55.0 * light, 0, 0.999) * 3).astype(int) - 1
+    _shift_group(idx, forest, _FOREST, shade)
+    _shift_group(idx, meadow, _MEADOW, shade)
+    _shift_group(idx, cliff, _ROCK, shade)
 
-    # --- valley floor: meadow and field base -----------------------------------------------------------
-    mead_t = np.clip(0.55 * n_mid + 0.35 * n_fine + 0.10 * dith, 0, 0.999)
-    img[meadow] = _pick(_P["meadow"], np.floor(mead_t * len(_P["meadow"])).astype(int))[meadow]
-    img[field] = _P["gold"][1]
+    # lower-right cast shadows: one palette step darker on the ground just below/right of high ground
+    high = forest | (d["elev"] > np.quantile(d["elev"], 0.60))
+    shadow = (np.roll(np.roll(high, 3, 0), 3, 1) | np.roll(np.roll(high, 4, 0), 5, 1)) & ~high
+    shadow &= meadow | field | cliff
+    _shift_group(idx, shadow, _MEADOW, -1)
+    _shift_group(idx, shadow, _FIELD, -1)
+    _shift_group(idx, shadow, _ROCK, -1)
 
-    # --- irregular field parcels with hedgerows and crop rows -------------------------------------------
-    hedge = np.zeros((H, W), bool)
-    if field.any():
-        gx0, gy0 = np.meshgrid(np.linspace(4, W - 4, 8), np.linspace(4, H - 4, 7))
-        sites = np.stack([gx0.ravel(), gy0.ravel()], axis=1)
-        sites += rng.uniform(-W / 13, W / 13, sites.shape)
-        idx, edge_dist = _voronoi(xx, yy, sites)
-        parcels = [rng.integers(0, 6) for _ in sites]
-        angles = rng.uniform(0, math.pi, len(sites))
-        periods = rng.uniform(4.0, 8.0, len(sites))
-        phases = rng.uniform(0, 2 * math.pi, len(sites))
-        palettes = [
-            [_rgb("#c9a84a"), _rgb("#d8bb5c"), _rgb("#b8933c")],
-            [_rgb("#d4b24e"), _rgb("#e2c56a"), _rgb("#c09a3e")],
-            [_rgb("#a8b34a"), _rgb("#bcc45e"), _rgb("#8f9c3c")],
-            [_rgb("#8fa84a"), _rgb("#a4bb5c"), _rgb("#78913c")],
-            [_rgb("#c2a04a"), _rgb("#d2b25c"), _rgb("#a98738")],
-            [_rgb("#b5a44a"), _rgb("#c6b45c"), _rgb("#9a8a3a")],
-        ]
-        for i in range(len(sites)):
-            m = field & (idx == i)
-            if not m.any():
-                continue
-            pal = palettes[parcels[i]]
-            u = xx * math.cos(angles[i]) + yy * math.sin(angles[i])
-            rows = 0.5 + 0.5 * np.sin(2 * math.pi * u / periods[i] + phases[i])
-            tone = np.floor((0.46 * rows + 0.54 * n_fine + 0.12 * dith) * 3).astype(int)
-            img[m] = _pick(pal, tone)[m]
-            speck = m & (n_micro > 0.93)                                         # stubble / soil speckle
-            img[speck] = pal[2] * 0.88
-        hedge = field & (edge_dist < 1.25)
-        img[hedge] = _rgb("#41552b")
-        img[hedge & (dith > 0.55)] = _rgb("#556b35")
-
-    # --- meadow texture: grass tufts and wildflowers ----------------------------------------------------
-    img[meadow & (n_micro > 0.90) & (n_fine > 0.45)] = _rgb("#4f6f34")
-    img[meadow & (n_micro > 0.985)] = _rgb("#e8d36a")
-    img[meadow & (n_micro < 0.008)] = _rgb("#f1e8d0")
-
-    # --- rock: faceted cliffs, lit from the upper left ---------------------------------------------------
-    if rock.any():
-        band = np.floor(np.clip(0.55 * (elev - 0.45) / 0.5 + 0.30 * n_fine + 0.20 * dith, 0, 0.999) * len(_P["rock"])).astype(int)
-        img[rock] = _pick(_P["rock"], band)[rock]
-        lit = rock & (gx * 0.7 + gy * 0.7 < -0.002)
-        img[lit] = _pick(_P["rock"], np.clip(band + 2, 0, len(_P["rock"]) - 1))[lit]
-        img[rock & (n_fine < 0.18) & (slope > 0.006)] = _P["rock"][0]
-    rock_edge = (rock & ~np.roll(rock, 1, axis=0)) | (rock & ~np.roll(rock, 1, axis=1))
-    img[rock_edge & (n_micro > 0.55)] = _P["rock"][2]
-
-    # --- stream along the bottom, with banks and a bridge ------------------------------------------------
-    stream_x = np.linspace(-10, W + 10, 300)
-    stream_y = (H - 22.0) + 10.0 * np.sin(np.linspace(0, 2.8 * math.pi, 300)) + 3.0 * np.sin(np.linspace(0, 7.5, 300))
-    stream_mask = np.zeros((H, W), bool)
-    bank_mask = np.zeros((H, W), bool)
+    # --- stream along the bottom, with banks and a bridge ------------------------------------------
+    stream_x = np.linspace(-10, Wp + 10, 300)
+    stream_y = (pc * S + H - 22.0) + 10.0 * np.sin(np.linspace(0, 2.8 * math.pi, 300)) + 3.0 * np.sin(np.linspace(0, 7.5, 300))
+    stream_mask = np.zeros((Hp, Wp), bool)
+    bank_mask = np.zeros((Hp, Wp), bool)
     _stamp_path(stream_mask, stream_x, stream_y, 4.4, xx, yy)
     _stamp_path(bank_mask, stream_x, stream_y, 6.8, xx, yy)
     bank_mask &= ~stream_mask
-    img[bank_mask] = _P["bank"] * (0.92 + 0.12 * n_fine[bank_mask, None])
-    water_t = np.clip(0.45 + 0.35 * n_fine + 0.2 * dith, 0, 0.999)
-    img[stream_mask] = _pick([_P["water_lo"], _P["water"], _P["water_hi"]], np.floor(water_t * 3).astype(int))[stream_mask]
-    img[stream_mask & (n_micro > 0.90)] = _P["water_hi"]
+    idx[bank_mask] = TRAIL_EDGE
+    idx[bank_mask & (dith > 0.55)] = TRAIL
+    water_t = np.clip(0.45 + 0.35 * d["n_fine"] + 0.20 * dith, 0, 0.999)
+    idx[stream_mask] = np.array([WATER_LO, WATER, WATER_HI])[np.floor(water_t * 3).astype(int)][stream_mask]
+    idx[stream_mask & (d["n_micro"] > 0.88)] = WATER_HI
 
-    # --- trails: entry points -> station -----------------------------------------------------------------
+    # --- trails: entry points -> station -----------------------------------------------------------
     def to_px(cx: float, cy: float) -> tuple[float, float]:
-        return (cx + 0.5) * S, (Hc - 1 - cy + 0.5) * S
+        return pc * S + (cx + 0.5) * S, pc * S + (Hc0 - 1 - cy + 0.5) * S
 
+    Hc0, Wc0 = d["Hc"], d["Wc"]
     sx, sy = to_px(*station)
-    trail_mask = np.zeros((H, W), bool)
-    edge_mask = np.zeros((H, W), bool)
-    center_mask = np.zeros((H, W), bool)
+    trail_mask = np.zeros((Hp, Wp), bool)
+    edge_mask = np.zeros((Hp, Wp), bool)
+    center_mask = np.zeros((Hp, Wp), bool)
     for ex, ey in entry_points:
-        px, py = _trail_points(rng, to_px(ex, ey), (sx, sy))
-        _stamp_path(edge_mask, px, py, 2.4, xx, yy)
-        _stamp_path(trail_mask, px, py, 1.6, xx, yy)
-        _stamp_path(center_mask, px, py, 0.7, xx, yy)
-    img[edge_mask] = _P["trail_edge"]
-    img[trail_mask] = _P["trail"]
-    img[center_mask] = _P["trail_light"]
-    img[trail_mask & ~center_mask & (((xx + yy) % 5) == 0)] = _P["trail_edge"] * 0.92
-    img[edge_mask & (n_micro > 0.90)] = _P["rock"][3]
+        px, py = _trail_points(art, to_px(ex, ey), (sx, sy))
+        _stamp_path(edge_mask, px, py, 2.3, xx, yy)
+        _stamp_path(trail_mask, px, py, 1.5, xx, yy)
+        _stamp_path(center_mask, px, py, 0.35, xx, yy)
+    idx[edge_mask] = TRAIL_EDGE
+    idx[trail_mask] = TRAIL
+    idx[center_mask] = R4
 
-    # --- forest canopy: layered conifers on a mottled base ------------------------------------------------
-    for_t = np.clip(0.55 * forest_d + 0.30 * n_fine + 0.15 * dith, 0, 0.999)
-    img[forest] = _pick(_P["forest"], np.floor(for_t * len(_P["forest"])).astype(int))[forest]
-
-    cons_mask, cons_rgb = _sprite(_CONIFER, {"h": _P["tree_hi"], "m": _P["tree_mid"], "d": _P["tree_lo"]})
-    small_mask, small_rgb = _sprite(_CONIFER_SMALL, {"h": _P["tree_hi"], "m": _P["tree_mid"], "d": _P["tree_lo"]})
-    broad_mask, broad_rgb = _sprite(_BROAD, {"h": _P["bush_hi"], "m": _P["bush_mid"], "d": _P["bush_lo"]})
-    bush_mask, bush_rgb = _sprite(_BUSH, {"h": _P["bush_hi"], "m": _P["bush_mid"], "d": _P["bush_lo"]})
-
-    keep_clear = trail_mask | edge_mask | stream_mask | bank_mask
-    trees: list[tuple[int, str, int, int]] = []
-    step = 4
-    for gy0 in range(0, H, step):
-        for gx0 in range(0, W, step):
-            jy, jx = rng.integers(0, step), rng.integers(0, step)
-            py, px = min(gy0 + jy, H - 1), min(gx0 + jx, W - 1)
-            if keep_clear[py, px]:
-                continue
-            fd = forest_d[py, px]
-            if forest[py, px]:
-                if rng.random() < 0.35 + 0.60 * fd:
-                    trees.append((py, "c", py, px))
-            elif meadow[py, px]:
-                if rng.random() < 0.025 + 0.05 * fd:
-                    trees.append((py, "b", py, px))
-            elif field[py, px]:
-                if rng.random() < 0.008:
-                    trees.append((py, "b", py, px))
-    for _ in range(150):                                                   # hedgerow and stream-bank trees
-        py, px = rng.integers(0, H), rng.integers(0, W)
-        if (hedge[py, px] or (bank_mask[py, px] and n_micro[py, px] > 0.72)) and not keep_clear[py, px]:
-            trees.append((py, "b", py, px))
-    trees.sort()
-    for _, kind, py, px in trees:
-        if kind == "c":
-            if rng.random() < 0.55:
-                _shade(img, py - 7, px - 3 + 2, cons_mask, 0.70)
-                _paste(img, py - 7, px - 3, cons_mask, cons_rgb)
-            else:
-                _shade(img, py - 5, px - 2 + 2, small_mask, 0.72)
-                _paste(img, py - 5, px - 2, small_mask, small_rgb)
-        else:
-            if rng.random() < 0.5:
-                _shade(img, py - 5, px - 2 + 2, broad_mask, 0.76)
-                _paste(img, py - 5, px - 2, broad_mask, broad_rgb)
-            else:
-                _shade(img, py - 4, px - 2 + 2, bush_mask, 0.78)
-                _paste(img, py - 4, px - 2, bush_mask, bush_rgb)
-
-    # --- station hamlet: main red-roofed station plus two cottages ----------------------------------------
-    def draw_house(template, colours, cx, cy):
-        m, rgb = _sprite(template, colours)
-        h, w = m.shape
-        _shade(img, int(cy) - h // 2 + 3, int(cx) - w // 2 + 3, m, 0.58)
-        _paste(img, int(cy) - h // 2, int(cx) - w // 2, m, rgb)
-
-    cols = {"r": _P["roof_lo"], "R": _P["roof"], "l": _P["roof_hi"], "w": _P["wall"],
-            "s": _P["wall_shade"], "d": _P["door"]}
-    draw_house(_STATION, cols, sx, sy)
-    dark_cols = {"r": _rgb("#2e2a22"), "R": _rgb("#4a3a2a"), "l": _rgb("#6a5238"),
-                 "w": _P["wall"], "s": _P["wall_shade"], "d": _P["door"]}
-    for cx_cell, cy_cell in ((17, 22), (23, 18), (22, 23)):
+    # --- hamlet clearing, station, cottages, gates and bridge ---------------------------------------
+    hamlet = np.zeros((Hp, Wp), bool)
+    for cx_cell, cy_cell in ((station[0], station[1]), (station[0] - 3, station[1] + 2),
+                             (station[0] + 3, station[1] - 2), (station[0] + 2, station[1] + 3)):
         cx, cy = to_px(cx_cell, cy_cell)
-        draw_house(_COTTAGE, dark_cols, cx, cy)
-    fx0, fx1 = int(sx) - 22, int(sx) + 22
-    fy0, fy1 = int(sy) - 18, int(sy) + 18
-    for x in range(max(fx0, 0), min(fx1, W), 3):
-        if 0 <= fy0 < H:
-            img[fy0, x] = _P["wood"]
-        if 0 <= fy1 < H:
-            img[fy1, x] = _P["wood"]
-    for y in range(max(fy0, 0), min(fy1, H), 3):
-        if 0 <= fx0 < W:
-            img[y, fx0] = _P["wood"]
-        if 0 <= fx1 < W:
-            img[y, fx1] = _P["wood"]
+        rs, cs, em = _ellipse(cy, cx, 1.7 * S, 2.1 * S, Hp, Wp)
+        hamlet[rs, cs] |= em
+    idx[hamlet & (meadow | field) & (d["n_micro"] > 0.30)] = M3
+    idx[hamlet & (meadow | field) & (dith > 0.82)] = TRAIL
 
-    # --- gates and the bridge at the bottom gate ----------------------------------------------------------
-    g_mask, g_rgb = _sprite(_GATE, {"b": _P["wood"], "B": _P["wood_hi"]})
+    def draw_house(template, colours, cx, cy):
+        m, v = _sprite(template, colours)
+        h, w = m.shape
+        _paste_idx(idx, int(cy) - h // 2, int(cx) - w // 2, m, v)
+
+    cols = {"r": WOOD, "R": ROOF, "l": ROOF_HI, "w": WALL, "s": TRAIL_EDGE, "d": WOOD}
+    draw_house(_STATION, cols, sx, sy)
+    dark = {"r": F0, "R": WOOD, "l": TRAIL_EDGE, "w": WALL, "s": TRAIL_EDGE, "d": WOOD}
+    for cx_cell, cy_cell in ((station[0] - 3, station[1] + 2), (station[0] + 3, station[1] - 2),
+                             (station[0] + 2, station[1] + 3)):
+        cx, cy = to_px(cx_cell, cy_cell)
+        draw_house(_COTTAGE, dark, cx, cy)
+
+    g_mask, g_vals = _sprite(_GATE, {"b": WOOD, "B": TRAIL_EDGE})
     gh, gw = g_mask.shape
     for ex, ey in entry_points:
         px, py = to_px(ex, ey)
-        _paste(img, int(py) - gh // 2, int(px) - gw // 2, g_mask, g_rgb)
-    b_mask, b_rgb = _sprite(_BRIDGE, {"w": _P["wood"], "W": _P["wood_hi"]})
+        _paste_idx(idx, int(py) - gh // 2, int(px) - gw // 2, g_mask, g_vals)
+    b_mask, b_vals = _sprite(_BRIDGE, {"w": WOOD, "W": TRAIL_EDGE})
     bh, bw = b_mask.shape
     bx, by = to_px(*entry_points[0])
-    _paste(img, int(by) - bh // 2, int(bx) - bw // 2, b_mask, b_rgb)
+    _paste_idx(idx, int(by) - bh // 2, int(bx) - bw // 2, b_mask, b_vals)
 
-    # --- global light and a soft vignette ------------------------------------------------------------------
-    light = 1.0 + 0.16 * (gx * 0.72 + gy * 0.72)
-    img *= np.clip(light, 0.82, 1.18)[..., None]
-    edge = np.minimum(np.minimum(xx, W - 1 - xx), np.minimum(yy, H - 1 - yy))
-    img *= (0.90 + 0.10 * np.clip(edge / 24.0, 0, 1))[..., None]
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    # --- trees: dense conifer crowns on the forest, sparse bushes on the meadow ---------------------
+    keep_clear = trail_mask | edge_mask | stream_mask | bank_mask | hamlet
+    tree_mask, tree_vals = _sprite(_CONIFER_SMALL, {"h": F4, "m": F2, "d": F0})
+    big_mask, big_vals = _sprite(_CONIFER, {"h": F4, "m": F2, "d": F0})
+    crown_mask, crown_vals = _sprite(_CROWN, {"h": F4, "m": F3, "d": F1})
+    bush_mask, bush_vals = _sprite(_BUSH, {"h": M3, "m": F4, "d": F2})
+    step = 5
+    for gy0 in range(0, Hp, step):
+        for gx0 in range(0, Wp, step):
+            jy, jx = int(art.integers(0, step)), int(art.integers(0, step))
+            py, px = min(gy0 + jy, Hp - 1), min(gx0 + jx, Wp - 1)
+            if keep_clear[py, px]:
+                continue
+            if forest[py, px]:
+                r = art.random()
+                if r < 0.55:
+                    _paste_idx(idx, py - 2, px - 1, crown_mask, crown_vals)
+                elif r < 0.92:
+                    _paste_idx(idx, py - 3, px - 2, tree_mask, tree_vals)
+                elif r < 0.98:
+                    _paste_idx(idx, py - 5, px - 3, big_mask, big_vals)
+            elif meadow[py, px]:
+                if art.random() < 0.035:
+                    _paste_idx(idx, py - 2, px - 2, bush_mask, bush_vals)
+            elif field[py, px]:
+                if art.random() < 0.006:
+                    _paste_idx(idx, py - 2, px - 2, bush_mask, bush_vals)
+
+    img = _PAL[np.clip(idx, 0, len(_HEX) - 1)]
+    return np.ascontiguousarray(img[off:off + H, off:off + W])
 
 
 # ------------------------------------------------------------------------------------ PNG
@@ -537,13 +733,14 @@ def _sprite_offsets(width: int, height: int) -> np.ndarray:
     ix, iy = np.meshgrid(np.arange(width), np.arange(height), indexing="ij")
     out = np.zeros((width, height, MAX_SPRITES, 2), dtype=np.int64)
     for k in range(MAX_SPRITES):
-        out[..., k, 0] = np.floor(_hash2(ix, iy, 11 + 2 * k) * (SCALE - 3)).astype(np.int64)
-        out[..., k, 1] = np.floor(_hash2(ix, iy, 12 + 2 * k) * (SCALE - 4)).astype(np.int64)
+        out[..., k, 0] = np.floor(_hash2(ix, iy, 11 + 2 * k) * (SCALE - 5)).astype(np.int64)   # 0..3 for a 6-wide deer
+        out[..., k, 1] = np.floor(_hash2(ix, iy, 12 + 2 * k) * (SCALE - 4)).astype(np.int64)   # 0..4 for a 5-tall deer
     return out
 
 
-def _overlay_field(values: np.ndarray, h: int, w: int, *, log: bool = False, power: float = 1.4) -> np.ndarray:
-    """Cell-resolution values -> smooth pixel-resolution 0..1 field."""
+def _banded(values: np.ndarray, h: int, w: int, *, log: bool = False, power: float = 1.4,
+            levels: int = 4) -> np.ndarray:
+    """Cell values -> a hard-banded, ordered-dithered 0..1 field (never a smooth gradient)."""
     v = state.to_display(np.asarray(values, dtype=float), top_origin=True)   # [x, y] -> [row, col], row 0 = top
     if log:
         v = np.log1p(np.maximum(v, 0.0))
@@ -552,27 +749,20 @@ def _overlay_field(values: np.ndarray, h: int, w: int, *, log: bool = False, pow
         return np.zeros((h, w))
     v = v / top
     v = _upsample(v, h, w, smooth=True)
-    return np.clip(1.0 - np.exp(-power * v), 0.0, 1.0)
-
-
-def _contour(field: np.ndarray, levels: int = 4) -> np.ndarray:
-    """1-pixel contour lines where a quantised field changes value."""
-    q = np.floor(field * levels).astype(np.int16)
-    edge = np.zeros(field.shape, bool)
-    edge[1:, :] |= q[1:, :] != q[:-1, :]
-    edge[:, 1:] |= q[:, 1:] != q[:, :-1]
-    return edge & (field > 0.08)
+    v = np.clip(1.0 - np.exp(-power * v), 0.0, 1.0)
+    q = np.floor(v * levels + _dither(h, w))
+    return np.clip(q, 0, levels) / float(levels)
 
 
 def paint_dynamic(layers: dict[str, np.ndarray], flags: OverlayFlags) -> np.ndarray:
-    """Transparent RGBA picture ``[H*SCALE, W*SCALE, 4]`` (row 0 = top): overlays, then one sprite per animal."""
+    """Transparent RGBA picture ``[H*SCALE, W*SCALE, 4]`` (row 0 = top): overlays, then the deer."""
     S = SCALE
     W, Hc = layers["habitat"].shape
     H, Wp = Hc * S, W * S
     out = np.zeros((H, Wp, 4), dtype=np.float64)
 
     def c(name: str) -> np.ndarray:
-        return _P[name] / 255.0
+        return _PAL_F[_PALETTE_INDEX[name]]
 
     def add(colour: np.ndarray, alpha: np.ndarray) -> None:
         nonlocal out
@@ -582,22 +772,18 @@ def paint_dynamic(layers: dict[str, np.ndarray], flags: OverlayFlags) -> np.ndar
         out[..., 3:] = a + out[..., 3:] * (1.0 - a)
 
     if flags.visits:
-        f = _overlay_field(layers["visits"], H, Wp, log=True, power=1.1)
+        f = _banded(layers["visits"], H, Wp, log=True, power=1.1)
         add(c("visits"), 0.55 * f)
-        out[..., 3] = np.maximum(out[..., 3], 0.30 * _contour(f) * (f > 0))
     if flags.threat:
-        f = _overlay_field(layers["threat"], H, Wp, power=1.5)
+        f = _banded(layers["threat"], H, Wp, power=1.5)
         add(c("threat"), 0.62 * f)
     if flags.risk:
-        f = _overlay_field(layers["risk"], H, Wp, power=1.5)
+        f = _banded(layers["risk"], H, Wp, power=1.5)
         add(c("risk"), 0.64 * f)
-        out[..., 3] = np.maximum(out[..., 3], 0.34 * _contour(f) * (f > 0.05))
     if flags.kills:
-        kills = layers["kills"]
-        f = _overlay_field(kills, H, Wp, log=False, power=1.0)
+        f = _banded(layers["kills"], H, Wp, power=1.0)
         add(c("kills"), 0.38 * f)
-        # small dark crosses on kill cells, so a kill site reads as a site rather than a black block
-        xs, ys = np.nonzero(kills > 0)                     # layers are [x, y]: axis 0 is x
+        xs, ys = np.nonzero(layers["kills"] > 0)
         for cx, cy in zip(xs, ys):
             px = int((cx + 0.5) * S)
             py = int((Hc - 1 - cy + 0.5) * S)
@@ -607,32 +793,64 @@ def paint_dynamic(layers: dict[str, np.ndarray], flags: OverlayFlags) -> np.ndar
                     out[r, cc, :3] = c("kills")
                     out[r, cc, 3] = 1.0
 
-    # --- animals: a warm three-pixel body with a dark shadow ------------------------------------------
     animals = layers["animals"]
     offs = _sprite_offsets(W, Hc)
-    body, shadow = c("animal"), c("animal_shadow")
     xs_all, ys_all = np.nonzero(animals > 0)
     counts = animals[xs_all, ys_all]
+
+    # a low, warm clearing under every occupied cell (the herd's trampled ground)
+    if len(xs_all):
+        clear = np.zeros((H, Wp))
+        for x, y in zip(xs_all, ys_all):
+            cx = x * S + S // 2
+            cy = (Hc - 1 - y) * S + S // 2
+            rs, cs, em = _ellipse(cy, cx, 2.2, 3.0, H, Wp)
+            clear[rs, cs] = np.where(em, 0.16, clear[rs, cs])
+        add(c("gold"), clear)
+
+    # deer: outline first, then the tan body and one light pixel; two mirrored variants
+    outline, body, light = c("animal_shadow"), c("animal"), c("wall")
+    masks = {}
+    for name, tmpl in (("R", _DEER_R), ("L", _DEER_L)):
+        masks[name] = [(r, cc, ch) for r, row in enumerate(tmpl) for cc, ch in enumerate(row) if ch != "."]
+    face_right = _hash2(xs_all, ys_all, 41) < 0.5
     for k in range(MAX_SPRITES):
         sel = counts > k
         if not sel.any():
             break
         xs, ys = xs_all[sel], ys_all[sel]
+        right = face_right[sel]
         col = xs * S + offs[xs, ys, k, 0]
         row = (Hc - 1 - ys) * S + offs[xs, ys, k, 1]
-        for dr, dc, colour in ((0, 1, body), (1, 0, body), (1, 1, body), (1, 2, body), (2, 0, body), (2, 2, body),
-                               (2, 1, shadow), (0, 0, shadow)):
-            out[row + dr, col + dc, :3] = colour
-            out[row + dr, col + dc, 3] = 1.0
+        for name, right_side in (("R", right), ("L", ~right)):
+            if not right_side.any():
+                continue
+            rr, cc0 = row[right_side], col[right_side]
+            for dr, dc, ch in masks[name]:
+                colour = {"o": outline, "t": body, "l": light}[ch]
+                out[rr + dr, cc0 + dc, :3] = colour
+                out[rr + dr, cc0 + dc, 3] = 1.0
 
     rgba = np.clip(np.rint(out * 255), 0, 255).astype(np.uint8)
-    # Posterise the translucent overlay to a small palette: it keeps the per-frame PNG tiny and gives the
-    # soft heat-maps a pixel-art texture. Fully opaque pixels (animals, crosses, strong overlay cores) stay
-    # exactly as painted.
+    # Posterise the translucent overlay to a small palette: it keeps the per-frame PNG tiny and makes the
+    # heat-maps read as banded, dithered fields. Opaque pixels (deer, crosses) stay exactly as painted.
     opaque = rgba[..., 3] == 255
-    quant = (np.rint(rgba.astype(np.float64) / 12.0) * 12.0).clip(0, 255).astype(np.uint8)
+    quant = (np.rint(rgba.astype(np.float64) / 16.0) * 16.0).clip(0, 255).astype(np.uint8)
     quant[opaque] = rgba[opaque]
     return quant
+
+
+_PALETTE_INDEX = {
+    "forest": F2, "meadow": M2, "gold": G1, "rock": R2,
+    "trail": TRAIL, "trail_edge": TRAIL_EDGE, "trail_light": R4,
+    "tree_hi": F4, "tree_mid": F3, "tree_lo": F0, "tree_shadow": F0,
+    "bush_hi": M3, "bush_mid": F4, "bush_lo": F2,
+    "wall": WALL, "wall_shade": TRAIL_EDGE, "roof": ROOF, "roof_hi": ROOF_HI, "roof_lo": WOOD,
+    "door": WOOD, "ground": M1, "wood": WOOD, "wood_hi": TRAIL_EDGE,
+    "water": WATER, "water_hi": WATER_HI, "water_lo": WATER_LO, "bank": TRAIL_EDGE,
+    "animal": DEER, "animal_shadow": WOOD,
+    "risk": RISK, "threat": THREAT, "visits": VISITS, "kills": KILLS,
+}
 
 
 def dynamic_uri(layers: dict[str, np.ndarray], flags: OverlayFlags) -> str:

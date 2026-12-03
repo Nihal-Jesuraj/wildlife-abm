@@ -1,26 +1,25 @@
-"""Live visualisation of ParkModel as a Solara web app on Mesa's SolaraViz.
+"""Live visualisation of ParkModel as a Streamlit app.
 
     pip install -e ".[viz]"
-    solara run src/wildlife/viz/web.py
+    streamlit run src/wildlife/viz/web.py
 
-The app only OBSERVES the model: SolaraViz calls ``model.step()``; every number drawn here comes from
-``wildlife.viz.state``. This is the only module (besides ``compare.py``) that imports ``solara`` or
-``mesa.visualization``.
+The app only OBSERVES the model: it calls ``model.step()`` and every number drawn here comes from
+``wildlife.viz.state``. This module (with ``compare.py``) is the only place that imports Streamlit.
 
-Why custom components? Mesa 3.5.4's ``make_space_component`` is deprecated (FutureWarning, removed in
-Mesa 4.0), ``SpaceRenderer`` cannot draw NumPy overlays, agent modes or team-target lines, and
-``make_plot_component`` draws every column on ONE y-axis (N ~ 200 hides poachers ~ 3) and rebuilds a
-DataFrame plus a matplotlib figure each step. So the map, the counters and the time-series are plain
-``model -> Solara element`` functions.
+Why Streamlit? It is a plain Python server with a small runtime: no Mesa ``SolaraViz`` grid, no Vuetify
+front-end, no deprecated ``make_space_component``. The map, counters and time-series are ordinary
+``st.markdown`` blocks built from the same pure string functions that the tests exercise.
 
 Look and cost of one frame (the pixel-art painting itself is in ``terrain.py``):
-  * the park terrain is a PNG painted once per park and sent once (an unchanged element is never re-sent);
-  * each frame sends only a small transparent PNG (animals, overlays) plus an SVG layer (markers, lines);
-  * every panel has a FIXED height (SolaraViz's default grid cell is 390 px tall) and a fluid width, so
-    nothing is clipped on a wide or a narrow window.
+  * the park terrain is a PNG painted once per park. It is installed as a CSS background on the map
+    element OUTSIDE the auto-refreshing fragment, so it is sent once per park, not once per frame;
+  * each frame sends only a small transparent PNG (animals, overlays) plus an SVG marker layer;
+  * every panel has a fixed maximum height and a fluid width, so nothing is clipped on a wide or a
+    narrow window; the page itself scrolls when the viewport is short.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import sys
 from functools import lru_cache
@@ -33,14 +32,7 @@ try:                                   # normal case: `pip install -e .`
 except ImportError:                    # source checkout without installing: src/ is two levels up
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import solara
-from mesa.visualization import SolaraViz
-
-try:                                   # Solara's documented theme setting (env: SOLARA_THEME_SHOW_BANNER): no "runs on Solara" badge
-    from solara.server import settings as _solara_settings
-    _solara_settings.theme.show_banner = False
-except Exception:                      # noqa: BLE001  (cosmetic only; never block the app)
-    pass
+import streamlit as st
 
 from wildlife import ParkModel
 from wildlife.params import POLICIES, Params
@@ -51,10 +43,9 @@ from wildlife.viz.terrain import PALETTE, OverlayFlags
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CALIBRATED_JSON = REPO_ROOT / "experiments" / "calibrated_params.json"
 
-PLAY_INTERVAL_MS = 50          # SolaraViz "Play Interval (ms)" slider, initial value
-RENDER_INTERVAL = 1            # SolaraViz "Render Interval (steps)" slider, initial value
+LIVE_INTERVAL_S = 0.15         # Streamlit fragment timer: about 6.7 frames/s while playing
 MAP_PX = terrain.SCALE * 40    # the map is shown 1:1 (360 px) so every painted pixel is a whole screen pixel
-CELL_MAX_PX = 372              # usable height of SolaraViz's default 6 x 10 grid cell (390 px): panels stay below it
+CELL_MAX_PX = 430              # maximum height of the counters / series cards: nothing grows past a 720 px window
 
 # ------------------------------------------------------------------------------------ colours / legend
 COLOURS = {
@@ -72,7 +63,7 @@ LEGEND = (
     ("cell", PALETTE["rock"][3], "rock outcrops: scenery"),
     ("cell", PALETTE["water"], "stream: scenery"),
     ("cell", PALETTE["trail"], "dirt trails: scenery"),
-    ("dot", PALETTE["animal"], "animal (a sprite each, up to 8 per cell)"),
+    ("dot", PALETTE["animal"], "animal: a 6 x 5 deer, up to 8 per cell"),
     ("circle", COLOURS["SEARCH"], "poacher: SEARCH"),
     ("circle", COLOURS["HUNT"], "poacher: HUNT"),
     ("circle", COLOURS["FLEE"], "poacher: FLEE"),
@@ -87,26 +78,9 @@ LEGEND = (
     ("cell", PALETTE["kills"], "kill sites (switch)"),
 )
 
-
-# ------------------------------------------------------------------------------------ overlay toggles
-class Overlays:
-    """The five overlay toggles as Solara reactives, shared by every map component in this process."""
-
-    def __init__(self):
-        d = OverlayFlags()
-        self.risk = solara.reactive(d.risk)
-        self.threat = solara.reactive(d.threat)
-        self.detection = solara.reactive(d.detection)
-        self.visits = solara.reactive(d.visits)
-        self.kills = solara.reactive(d.kills)
-
-    def flags(self) -> OverlayFlags:
-        # reading .value inside a component render subscribes that component to the toggle
-        return OverlayFlags(self.risk.value, self.threat.value, self.detection.value,
-                            self.visits.value, self.kills.value)
-
-
-OVERLAYS = Overlays()
+OVERLAY_KEYS = ("risk", "threat", "detection", "visits", "kills")
+OVERLAY_LABELS = {"risk": "risk R", "threat": "threat T", "detection": "detection",
+                  "visits": "occupancy", "kills": "kill sites"}
 
 
 # ------------------------------------------------------------------------------------ map: SVG marker layer
@@ -181,10 +155,23 @@ def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
 
 @lru_cache(maxsize=8)
 def _terrain_html(uri: str) -> str:
-    """The static painted terrain. ``lru_cache`` returns the SAME string object every frame, so the widget
-    sees an unchanged value and nothing is re-sent to the browser."""
+    """The static painted terrain as an ``<img>``. Kept for callers that want a single element; the app
+    itself uses :func:`terrain_style`, which sends the same PNG once as a CSS background."""
     return (f'<img alt="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
             f'image-rendering:pixelated;display:block"/>')
+
+
+def terrain_class(uri: str) -> str:
+    """A stable CSS class name for one painted park (same park -> same class)."""
+    return "wlf-t-" + hashlib.blake2b(uri.encode("ascii"), digest_size=6).hexdigest()
+
+
+def terrain_style(uri: str, cls: str | None = None) -> str:
+    """CSS that installs the static terrain as the map background. Emitted OUTSIDE the auto-refreshing
+    fragment, so the ~40 KB data URI crosses the websocket once per park instead of once per frame."""
+    cls = cls or terrain_class(uri)
+    return (f"<style>.{cls}{{background-image:url('{uri}');background-size:100% 100%;"
+            f"background-repeat:no-repeat;image-rendering:pixelated}}</style>")
 
 
 def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags) -> str:
@@ -192,6 +179,21 @@ def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags) -> str:
     uri = terrain.dynamic_uri(snap.layers, flags)
     return (f'<img alt="park map" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
             f'image-rendering:pixelated;display:block"/>' + map_svg_layer(snap, flags))
+
+
+def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int = MAP_PX,
+             terrain_cls: str | None = None) -> str:
+    """One complete map block: header, static terrain (CSS background) and the per-frame layer.
+
+    ``terrain_cls`` must match the class emitted by :func:`terrain_style` outside the fragment. When it
+    is omitted the class is derived from the terrain URI, so a standalone caller still works."""
+    p = model.params
+    uri = terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0))
+    cls = terrain_cls or terrain_class(uri)
+    header = title or _map_header(model)
+    return (f'<div class="wlf-mapcard" style="width:{size_px}px">{header}'
+            f'<div class="wlf-map {cls}" style="width:{size_px}px;height:{size_px}px">'
+            f'{render_dynamic_html(state.snapshot(model), flags)}</div></div>')
 
 
 # ------------------------------------------------------------------------------------ legend / counters
@@ -265,7 +267,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
     ])
     state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon}, press Reset</span>' if done else "")
     return (
-        f'<div style="max-height:{CELL_MAX_PX}px;overflow:auto">'
+        f'<div>'
         f'<div class="wlf-head"><div>'
         f'<span class="wlf-title">Live counters</span> <span class="wlf-sub">tick {c.tick} · {c.phase}</span>'
         f'</div><span class="wlf-pill" style="background:{phase_col}">{c.phase}</span>{state_note}</div>'
@@ -340,7 +342,8 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
             if len(h):
                 xs, ys = state.downsample(h.ticks, h.series(name))
                 pts = " ".join(f"{1000.0 * float(a) / horizon:.1f},{100.0 * (1.0 - float(b) / ymax):.1f}" for a, b in zip(xs, ys))
-                svg.append(f'<polygon points="0,100 {pts} 1000,100" fill="{col}" fill-opacity=".10"/>')
+                last_x = 1000.0 * float(xs[-1]) / horizon
+                svg.append(f'<polygon points="0,100 {pts} {last_x:.1f},100" fill="{col}" fill-opacity=".10"/>')
                 svg.append(f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.9" '
                            f'stroke-linejoin="round" vector-effect="non-scaling-stroke"/>')
                 labels.append((label, int(h.series(name)[-1]), col))
@@ -372,18 +375,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     return "".join(out)
 
 
-# ------------------------------------------------------------------------------------ components
-@solara.component
-def OverlayToggles():
-    """The five overlay switches (kernel-scoped reactives shared with the map components)."""
-    with solara.Column(gap="0px", classes=["wlf-overlays"]):
-        solara.HTML(tag="div", unsafe_innerHTML='<div class="wlf-rail-title">Overlays</div>')
-        for label, rx in (("risk R", OVERLAYS.risk), ("threat T", OVERLAYS.threat),
-                          ("detection", OVERLAYS.detection), ("occupancy", OVERLAYS.visits),
-                          ("kills", OVERLAYS.kills)):
-            solara.Checkbox(label=label, value=rx, style="margin:0;max-height:28px")
-
-
+# ------------------------------------------------------------------------------------ map header / compass
 def _map_header(model) -> str:
     p = model.params
     phase = "burn-in" if model.steps <= p.B else "evaluation"
@@ -403,64 +395,6 @@ def _compass_html() -> str:
         '</svg></div>'
         '<div class="wlf-scale"><span style="width:54px"></span>10 cells</div>'
     )
-
-
-def map_component(model, title: str | None = None, size_px: int = MAP_PX):
-    """Park map: painted terrain (sent once) + animals and the optional R / T / occupancy / kill-site
-    overlays (one small transparent PNG per frame) + SVG markers: poachers by mode, teams, target lines,
-    evidence, detection regions. The overlay switches sit in the map's right-hand rail."""
-    p = model.params
-    snap = state.snapshot(model)
-    base = _terrain_html(terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0)))
-    dyn = render_dynamic_html(snap, OVERLAYS.flags())
-    frame = (f"position:relative;width:{size_px}px;height:{size_px}px;flex:0 0 {size_px}px;background:#26452a;"
-             f"border-radius:6px;overflow:hidden;box-shadow:0 0 0 2px #2b2b22,0 4px 12px rgba(0,0,0,.28)")
-    with solara.Column(gap="0px", style={"padding": "4px 10px", "height": "100%", "box-sizing": "border-box"}) as col:
-        solara.HTML(tag="div", unsafe_innerHTML=(title or _map_header(model)))
-        with solara.Row(gap="12px", style={"flex-wrap": "nowrap", "align-items": "flex-start"}):
-            with solara.Div(style=frame):
-                solara.HTML(tag="div", unsafe_innerHTML=base, style="position:absolute;inset:0")
-                solara.HTML(tag="div", unsafe_innerHTML=dyn, style="position:absolute;inset:0")
-            with solara.Column(gap="0px", style={"width": "150px", "min-width": "150px", "height": f"{size_px}px"}):
-                OverlayToggles()
-                solara.HTML(tag="div", unsafe_innerHTML=_compass_html())
-                solara.HTML(tag="div", unsafe_innerHTML=(
-                    '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails,<br>stream, cottages.<br>'
-                    'Hover markers for detail.</div>'))
-    return col
-
-
-def park_map(model):
-    return map_component(model)
-
-
-def counters_panel(model):
-    return solara.HTML(tag="div", classes=["wlf-card"], unsafe_innerHTML=render_counters_html(
-        state.counters(model), model.params, model.seed, state.snapshot(model)))
-
-
-def time_series(model):
-    return solara.HTML(tag="div", classes=["wlf-card"], unsafe_innerHTML=render_series_html(
-        [("", state.history(model), None)], model.params))
-
-
-def legend_card(model=None):
-    """Colour legend, scenery note and the speed hint: the fourth grid cell."""
-    with solara.Column(gap="4px", classes=["wlf-card"], style={"padding": "12px 14px"}) as col:
-        solara.HTML(tag="div", unsafe_innerHTML=(
-            '<div class="wlf-head"><div><span class="wlf-title">Legend &amp; notes</span> '
-            '<span class="wlf-sub">what the map is showing</span></div></div>'))
-        solara.HTML(tag="div", unsafe_innerHTML=legend_html())
-        solara.HTML(tag="div", unsafe_innerHTML=(
-            '<div class="wlf-note" style="margin-top:8px">'
-            f'<b>Defaults:</b> {SOURCE_NOTE}. Forest, meadow and golden fields are the habitat grid; '
-            'rock, trails, the stream and the cottages are scenery. The map origin (0, 0) is the lower-left corner.<br><br>'
-            '<b>Faster playback:</b> raise <b>Render Interval</b> (ticks per frame). Play Interval below ~50 ms with '
-            'Render Interval 1 can trigger Solara\'s “too many renders” error.</div>'))
-    return col
-
-
-COMPONENTS = [(park_map, 0), (counters_panel, 0), (time_series, 0), (legend_card, 0)]
 
 
 # ------------------------------------------------------------------------------------ parameters / factory
@@ -524,18 +458,12 @@ def make_params(flat: dict, base: dict | None = None) -> Params:
 
 
 class VizParkModel(ParkModel):
-    """ParkModel with a flat-keyword constructor, which is what SolaraViz's Reset calls.
+    """ParkModel with a flat-keyword constructor, which is what the Streamlit controls build.
 
-    SolaraViz re-creates the model as ``type(model)(**flat_model_params)``; ParkModel takes a frozen
-    ``Params`` instead, so this thin subclass builds it (``make_params``) and delegates. It adds no random
-    draw and does not touch any stream. The signature has explicit keyword arguments and NO ``**kwargs``:
-    with ``**kwargs`` SolaraViz would also inject ``scenario=<Scenario>``. ``seed`` is a named argument
-    (SolaraViz accepts ``seed``/``rng`` without checking them against the signature) and goes to
-    ``ParkModel(seed=...)`` exactly as in the experiments.
-
-    The only behaviour added is ``running = False`` once tick B+T is reached (the horizon of every
-    experiment), which makes SolaraViz grey out Play/Step until Reset. Set ``stop_at_horizon = False`` to
-    let the park run on.
+    The signature has explicit keyword arguments and NO ``**kwargs``: ``seed`` is a named argument and goes
+    to ``ParkModel(seed=...)`` exactly as in the experiments. The only behaviour added is ``running =
+    False`` once tick B+T is reached (the horizon of every experiment), which stops the Play loop and
+    shows the "finished" note. Set ``stop_at_horizon = False`` to let the park run on.
     """
 
     stop_at_horizon = True
@@ -552,29 +480,7 @@ class VizParkModel(ParkModel):
             self.running = False
 
 
-def model_params(base: dict | None = None) -> dict:
-    """SolaraViz ``model_params``: dicts understood by ``UserInputs`` (SliderInt, SliderFloat, Select,
-    Checkbox, InputText). Applied on Reset only (SolaraViz stores them and re-creates the model)."""
-    d = default_controls(base)
-    lam = build_params(BASE_OVERRIDES if base is None else base).lam
-
-    def fslider(label, key, lo, hi, step):
-        return {"type": "SliderFloat", "label": label, "value": d[key], "min": min(lo, d[key]), "max": max(hi, d[key]), "step": step}
-
-    return {
-        "policy": {"type": "Select", "label": "Patrol policy (ran / fix / hot / ada)", "value": d["policy"], "values": list(POLICIES)},
-        "learning": {"type": "Checkbox", "label": f"Poacher learning ON (lambda = {lam:g}; OFF = 0)", "value": d["learning"]},
-        "n_teams": {"type": "SliderInt", "label": "Ranger teams n_teams", "value": d["n_teams"], "min": 0, "max": max(6, d["n_teams"]), "step": 1},
-        "seed": {"type": "InputText", "label": "Seed (integer >= 0)", "value": 0},
-        "p_detect": fslider("Detection probability p_detect", "p_detect", 0.0, 1.0, 0.05),
-        "p_arrival": fslider("Arrival probability p_arrival", "p_arrival", 0.0, 0.2, 0.005),
-        "max_poachers": {"type": "SliderInt", "label": "Max simultaneous poachers", "value": d["max_poachers"],
-                         "min": 1, "max": max(10, d["max_poachers"]), "step": 1},
-        "tau": fslider("Adaptive softmax temperature tau (ada only)", "tau", 0.25, 4.0, 0.25),
-    }
-
-
-# ------------------------------------------------------------------------------------ the page
+# ------------------------------------------------------------------------------------ CSS
 APP_CSS = """
 :root {
   --wlf-bg: #f3eee2; --wlf-card: #fffdf7; --wlf-card2: #f8f3e7;
@@ -584,35 +490,23 @@ APP_CSS = """
   --wlf-shadow: 0 2px 10px rgba(60,45,25,.10);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
-.v-theme--dark, body:has(.v-card.v-theme--dark) {
-  --wlf-bg: #141a13; --wlf-card: #1d261b; --wlf-card2: #232e20;
-  --wlf-ink: #f1ead8; --wlf-muted: #b7b09d; --wlf-border: #3a4634;
-  --wlf-green: #8fbf72; --wlf-green2: #6f9f58; --wlf-gold: #d4b25a;
-  --wlf-clay: #d07a5a; --wlf-blue: #7fb0d8;
-  --wlf-shadow: 0 2px 12px rgba(0,0,0,.35);
-}
-body, .v-application { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
-.v-navigation-drawer.solara-content-main { background: var(--wlf-bg) !important; border-right: 1px solid var(--wlf-border) !important; }
-.v-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border) !important; border-radius: 12px !important; box-shadow: var(--wlf-shadow) !important; }
-.v-card-title { font-family: var(--wlf-serif) !important; font-size: 1.02rem !important; font-weight: 700 !important;
-  letter-spacing: .01em; color: var(--wlf-ink) !important; }
-.v-btn { text-transform: none !important; letter-spacing: .01em !important; border-radius: 9px !important; font-weight: 600 !important; }
-.v-btn.bg-primary { background: var(--wlf-green) !important; color: #fff !important; }
-.v-btn.bg-primary:hover { background: var(--wlf-green2) !important; }
-.v-slider .v-slider-track__fill { background: var(--wlf-green) !important; }
-.v-slider .v-slider-thumb__surface { background: var(--wlf-green) !important; }
-.v-checkbox .v-selection-control__input > .v-icon { color: var(--wlf-green) !important; }
-.v-field { border-radius: 9px !important; }
-.v-tabs { display: none !important; }
-.vgl-layout { background: transparent !important; }
-.vgl-item__resizer { opacity: 0 !important; }
-header.v-app-bar { background: var(--wlf-green) !important; }
-header.v-app-bar .v-toolbar-title { color: #fff !important; font-family: var(--wlf-serif) !important; letter-spacing: .02em; }
-header.v-app-bar .v-btn { color: #fff !important; }
+html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
+[data-testid="stHeader"] { background: transparent !important; }
+[data-testid="stSidebar"] { background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }
+[data-testid="stSidebar"] * { color: var(--wlf-ink); }
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 { font-family: var(--wlf-serif); }
+[data-testid="stMarkdownContainer"] > p { margin: 0; }
+[data-testid="stMarkdownContainer"] { color: var(--wlf-ink); }
+.stButton > button { border-radius: 9px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
+  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }
+.stButton > button:hover { border-color: var(--wlf-green) !important; color: var(--wlf-green) !important; }
+.stButton > button[kind="primary"] { background: var(--wlf-green) !important; color: #fff !important; border-color: var(--wlf-green) !important; }
+.stButton > button[kind="primary"]:hover { background: var(--wlf-green2) !important; }
+.stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label { font-size: 12px !important; }
+.stCheckbox { margin-bottom: -8px; }
 .wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
   border: 1px solid var(--wlf-border); border-radius: 12px; box-shadow: var(--wlf-shadow);
-  padding: 12px 14px; height: 100%; box-sizing: border-box; overflow: hidden; }
+  padding: 12px 14px; height: auto; box-sizing: border-box; overflow: visible; }
 .wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .wlf-title { font-family: var(--wlf-serif); font-size: 15px; font-weight: 700; color: var(--wlf-ink); }
 .wlf-sub { font-size: 11px; color: var(--wlf-muted); }
@@ -622,8 +516,9 @@ header.v-app-bar .v-btn { color: #fff !important; }
 .wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }
 .wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
   border-radius: 8px; padding: 6px 8px; min-width: 0; }
-.wlf-kpi-label { font-size: 10px; color: var(--wlf-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wlf-kpi-value { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+  text-overflow: clip; line-height: 1.12; min-height: 21px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
+.wlf-kpi-value { font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .wlf-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .wlf-chip { font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
   border-radius: 999px; padding: 2px 8px; }
@@ -640,23 +535,24 @@ header.v-app-bar .v-btn { color: #fff !important; }
 .wlf-mode b { color: var(--wlf-ink); }
 .wlf-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .wlf-mini { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 7px; padding: 5px 8px; min-width: 0; }
-.wlf-mini-label { font-size: 9.5px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wlf-mini-label { font-size: 9.5px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; white-space: normal; line-height: 1.1; min-height: 20px; }
 .wlf-mini-value { font-size: 16px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.wlf-mini-sub { font-size: 9.5px; color: var(--wlf-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wlf-mini-sub { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; line-height: 1.1; }
 .wlf-read { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
 .wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .02em; margin-bottom: 3px; }
 .wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
 .wlf-read li { font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }
 .wlf-read b { color: var(--wlf-ink); }
 .wlf-rail-title { font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 0 0 2px; color: var(--wlf-ink); }
-.wlf-overlays .v-input { margin: 0 !important; }
-.wlf-overlays .v-selection-control { min-height: 27px !important; }
-.wlf-overlays .v-label { font-size: 11.5px !important; opacity: .92; }
-.wlf-compass { margin-top: 10px; color: var(--wlf-muted); }
+.wlf-compass { margin-top: 4px; color: var(--wlf-muted); }
 .wlf-scale { font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .wlf-scale span { display: inline-block; height: 2px; background: var(--wlf-muted); position: relative; }
 .wlf-scale span::before, .wlf-scale span::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }
 .wlf-scale span::before { left: 0; } .wlf-scale span::after { right: 0; }
+.wlf-mapcard { display: inline-block; }
+.wlf-map { position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
+  box-shadow: 0 0 0 2px #2b2b22, 0 4px 12px rgba(0,0,0,.28); }
+[data-testid="stAppDeployButton"] { display: none !important; }
 @media (max-width: 900px) {
   .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .wlf-legend { grid-template-columns: 1fr; }
@@ -664,37 +560,218 @@ header.v-app-bar .v-btn { color: #fff !important; }
 """
 
 
-def apply_theme(force_light: bool = False) -> None:
-    """Earthy app colours (forest green, field gold) through Solara's documented ``solara.lab.theme``.
-    The theme object belongs to the browser session, so this runs when the page renders, not at import.
-    Light is the default (the reference landscape is daylight); the app-bar toggle still switches to dark.
-    ``force_light`` is only used once per session (see ``Page``), so the toggle is not overridden on every
-    re-render."""
-    try:
-        from solara.lab import theme
-        if force_light:
-            theme.dark = False
-        light = {"primary": "#3f6b3a", "secondary": "#b98a2e", "background": "#f3eee2", "surface": "#fffdf7",
-                 "error": "#a9553a", "info": "#3f7f86", "success": "#4f7a3a", "warning": "#c98a2e"}
-        dark = {"primary": "#8fbf72", "secondary": "#d4b25a", "background": "#141a13", "surface": "#1d261b",
-                "error": "#d07a5a", "info": "#7fb0d8", "success": "#8fbf72", "warning": "#d4b25a"}
-        for variant, colours in ((theme.themes.light, light), (theme.themes.dark, dark)):
-            for key, value in colours.items():
-                setattr(variant, key, value)
-    except Exception:                  # noqa: BLE001  (cosmetic only; never block the app)
-        pass
+def _inject_css() -> None:
+    st.markdown(f"<style>{APP_CSS}</style>", unsafe_allow_html=True)
 
 
-@solara.component
-def Page():
-    apply_theme()                                      # palette every render (cheap, idempotent)
-    solara.use_effect(lambda: apply_theme(force_light=True), [])   # open in daylight, once per session
-    solara.Style(APP_CSS)
-    # one model per browser session (a module-level model instance would be shared between sessions)
-    model = solara.use_memo(lambda: VizParkModel(), [])
-    solara.Title("Poachers vs ranger patrols")
-    SolaraViz(model, components=list(COMPONENTS), model_params=model_params(),
-              name="Poachers vs ranger patrols", play_interval=PLAY_INTERVAL_MS, render_interval=RENDER_INTERVAL)
+# ------------------------------------------------------------------------------------ Streamlit helpers
+def _default_state(key: str, value) -> None:
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
-page = Page          # Solara looks for `Page` first, then `page` / `app` (solara/autorouting.py)
+def _overlay_flags(prefix: str) -> OverlayFlags:
+    d = OverlayFlags()
+    for key in OVERLAY_KEYS:
+        _default_state(f"{prefix}_ov_{key}", getattr(d, key))
+    return OverlayFlags(**{key: bool(st.session_state[f"{prefix}_ov_{key}"]) for key in OVERLAY_KEYS})
+
+
+def _overlay_controls(prefix: str, columns: int = 3) -> OverlayFlags:
+    """Five real Streamlit checkboxes (so they work while the fragment is auto-refreshing)."""
+    st.markdown('<div class="wlf-rail-title">Overlays</div>', unsafe_allow_html=True)
+    cols = st.columns(max(1, columns), gap="small")
+    for i, key in enumerate(OVERLAY_KEYS):
+        with cols[i % len(cols)]:
+            st.checkbox(OVERLAY_LABELS[key], key=f"{prefix}_ov_{key}")
+    return _overlay_flags(prefix)
+
+
+def _playback_controls(prefix: str, model, on_reset):
+    """Play / pause, one tick, reset. Returns the (possibly rebuilt) model.
+
+    Reset rebuilds the model, so the terrain CSS outside the fragment is stale: ask for a full app rerun,
+    which re-emits the static background once for the new park.
+    """
+    playing = bool(st.session_state.get(f"{prefix}_playing", False))
+    c1, c2, c3, c4 = st.columns([1.05, 0.8, 0.8, 2.35])
+    if c1.button("❚❚ Pause" if playing else "▶ Play", key=f"{prefix}_play",
+                 type="primary" if not playing else "secondary", use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = not playing
+    if c2.button("Step", key=f"{prefix}_step", use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = False
+        if getattr(model, "running", True):
+            model.step()
+    if c3.button("Reset", key=f"{prefix}_reset", use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = False
+        on_reset()
+        st.rerun(scope="app")
+    c4.caption(f"tick {getattr(model, 'steps', 0)} · {getattr(model.params, 'policy', '')} · "
+               f"seed {getattr(model, 'seed', 0)} · parameters apply on Reset")
+    return model
+
+
+def _advance(model, prefix: str) -> None:
+    if not st.session_state.get(f"{prefix}_playing", False):
+        return
+    n = int(st.session_state.get(f"{prefix}_ticks", 1))
+    for _ in range(max(1, n)):
+        if not getattr(model, "running", True):
+            st.session_state[f"{prefix}_playing"] = False
+            break
+        model.step()
+    if not getattr(model, "running", True):
+        st.session_state[f"{prefix}_playing"] = False
+
+
+def _live_config() -> dict:
+    return {
+        "policy": st.session_state["live_policy"],
+        "learning": bool(st.session_state["live_learning"]),
+        "n_teams": int(st.session_state["live_n_teams"]),
+        "seed": coerce_seed(st.session_state["live_seed"]),
+        "p_detect": float(st.session_state["live_p_detect"]),
+        "p_arrival": float(st.session_state["live_p_arrival"]),
+        "max_poachers": int(st.session_state["live_max_poachers"]),
+        "tau": float(st.session_state["live_tau"]),
+    }
+
+
+def _reset_live() -> None:
+    st.session_state.live_model = VizParkModel(**_live_config())
+
+
+def _apply_query_params() -> None:
+    """Optional deep link: ?policy=hot&seed=3&advance=400 sets the initial run. Only applied once, when the
+    session has no model yet; later sidebar edits and Reset behave normally."""
+    qp = st.query_params
+
+    def text(key):
+        v = qp.get(key)
+        return None if v is None else str(v).strip()
+
+    policy = text("policy")
+    if policy in POLICIES:
+        st.session_state["live_policy"] = policy
+    seed = text("seed")
+    if seed is not None:
+        st.session_state["live_seed"] = coerce_seed(seed, default=st.session_state["live_seed"])
+    learning = text("learning")
+    if learning is not None:
+        st.session_state["live_learning"] = learning.lower() in ("1", "true", "yes", "on")
+    for key, lo, hi, cast in (("n_teams", 0, 6, int), ("p_detect", 0.0, 1.0, float),
+                              ("p_arrival", 0.0, 0.2, float), ("max_poachers", 1, 10, int),
+                              ("tau", 0.25, 4.0, float), ("ticks", 1, 25, int)):
+        raw = text(key)
+        if raw is None:
+            continue
+        try:
+            value = cast(float(raw)) if cast is int else cast(raw)
+        except (TypeError, ValueError):
+            continue
+        st.session_state[f"live_{key}"] = min(max(value, lo), hi)
+    advance = text("advance")
+    if advance is not None:
+        try:
+            st.session_state["live_advance"] = min(max(int(float(advance)), 0), 1100)
+        except (TypeError, ValueError):
+            pass
+    if text("autoplay") is not None and text("autoplay").lower() in ("1", "true", "yes", "on"):
+        st.session_state["live_playing"] = True
+
+
+def _init_live() -> None:
+    d = default_controls()
+    defaults = {
+        "live_policy": d["policy"], "live_learning": d["learning"], "live_n_teams": d["n_teams"],
+        "live_seed": 0, "live_p_detect": d["p_detect"], "live_p_arrival": d["p_arrival"],
+        "live_max_poachers": d["max_poachers"], "live_tau": d["tau"], "live_ticks": 1,
+    }
+    for key, value in defaults.items():
+        _default_state(key, value)
+    if "live_model" not in st.session_state:
+        _apply_query_params()
+        _reset_live()
+        for _ in range(int(st.session_state.pop("live_advance", 0) or 0)):
+            if st.session_state.live_model.running:
+                st.session_state.live_model.step()
+    _default_state("live_playing", False)
+    _overlay_flags("live")
+
+
+def _live_sidebar() -> None:
+    d = default_controls()
+    with st.sidebar:
+        st.header("Run parameters")
+        st.selectbox("Patrol policy (ran / fix / hot / ada)", list(POLICIES), key="live_policy")
+        st.checkbox(f"Poacher learning ON (lambda = {build_params(BASE_OVERRIDES).lam:g}; OFF = 0)", key="live_learning")
+        st.slider("Ranger teams n_teams", 0, max(6, int(d["n_teams"])), step=1, key="live_n_teams")
+        st.number_input("Seed (integer >= 0)", min_value=0, step=1, key="live_seed")
+        st.slider("Detection probability p_detect", 0.0, 1.0, step=0.05, key="live_p_detect")
+        st.slider("Arrival probability p_arrival", 0.0, 0.2, step=0.005, key="live_p_arrival")
+        st.slider("Max simultaneous poachers", 1, max(10, int(d["max_poachers"])), step=1, key="live_max_poachers")
+        st.slider("Adaptive softmax temperature tau (ada only)", 0.25, 4.0, step=0.25, key="live_tau")
+        st.slider("Ticks per frame", 1, 25, step=1, key="live_ticks")
+        if st.button("Apply & reset run", use_container_width=True):
+            _reset_live()
+            st.rerun()
+        st.caption(SOURCE_NOTE)
+
+
+@st.fragment(run_every=LIVE_INTERVAL_S)
+def _live_fragment() -> None:
+    model = st.session_state.live_model
+    model = _playback_controls("live", model, _reset_live)
+    _advance(model, "live")
+    flags = _overlay_flags("live")
+
+    left, right = st.columns([1.28, 1.0], gap="medium")
+    with left:
+        st.markdown(map_html(model, flags), unsafe_allow_html=True)
+        _overlay_controls("live", columns=3)
+        st.markdown(_compass_html()
+                    + '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails, stream, cottages. '
+                      'Hover markers for detail.</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="wlf-card">' + render_counters_html(
+            state.counters(model), model.params, model.seed, state.snapshot(model)) + '</div>',
+            unsafe_allow_html=True)
+
+    st.markdown('<div class="wlf-card" style="margin-top:10px">' + render_series_html(
+        [("", state.history(model), None)], model.params) + '</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wlf-card" style="margin-top:10px">'
+                '<div class="wlf-head"><div><span class="wlf-title">Legend &amp; notes</span> '
+                '<span class="wlf-sub">what the map is showing</span></div></div>'
+                + legend_html()
+                + '<div class="wlf-note" style="margin-top:8px">'
+                f'<b>Defaults:</b> {SOURCE_NOTE}. Forest, meadow and golden fields are the habitat grid; '
+                'rock, trails, the stream and the cottages are scenery. The map origin (0, 0) is the lower-left corner.'
+                '<br><br><b>Speed:</b> raise <b>Ticks per frame</b> to run faster; the timer refreshes about 6.7 times '
+                'per second.</div></div>', unsafe_allow_html=True)
+
+
+def _live_page() -> None:
+    _init_live()
+    _live_sidebar()
+    model = st.session_state.live_model
+    uri = terrain.terrain_uri(model.habitat, model.params.station, model.params.entry_points, model.seed)
+    st.markdown(terrain_style(uri), unsafe_allow_html=True)      # once per park, outside the fragment
+    _live_fragment()
+
+
+# ------------------------------------------------------------------------------------ the page
+def main() -> None:
+    st.set_page_config(page_title="Poachers vs ranger patrols", page_icon="🦌", layout="wide",
+                       initial_sidebar_state="expanded")
+    _inject_css()
+    default_page = 1 if str(st.query_params.get("page", "")).lower() in ("compare", "1") else 0
+    page = st.sidebar.radio("View", ("Live", "Compare"), key="view_page", horizontal=True, index=default_page)
+    if page == "Compare":
+        from wildlife.viz import compare
+        compare.render_page()
+    else:
+        _live_page()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
 """Pure extraction layer for the live visualisation: ParkModel -> plain NumPy arrays, lists, dataclasses.
 
-Nothing here imports Solara or ``mesa.visualization``, and nothing here changes the model: every
+Nothing here imports Streamlit or ``mesa.visualization``, and nothing here changes the model: every
 function only READS attributes of a ParkModel (the single exception is ``advance``, which calls
 ``model.step()``, exactly what ``ParkModel.run()`` does). That makes this the unit-testable layer; every
 component in ``web.py`` reads from it and nothing is recomputed from the simulation.

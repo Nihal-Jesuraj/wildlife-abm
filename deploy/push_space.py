@@ -27,6 +27,7 @@ SPACE_ID = os.environ.get("HF_SPACE_ID", "Novablaze765/wildlife-abm")
 INCLUDE = (
     "Dockerfile",
     ".dockerignore",
+    ".streamlit",
     "pyproject.toml",
     "requirements.lock",
     "requirements-viz.lock",

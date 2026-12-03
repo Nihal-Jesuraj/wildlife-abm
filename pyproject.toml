@@ -16,15 +16,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
-# Live visualisation (src/wildlife/viz/web.py). Mesa 3.5.4 declares `viz = altair, matplotlib, solara>=1.65.2,
-# starlette`, but `import mesa.visualization` also hard-imports networkx (mpl_space_drawing.py, space_drawers.py),
-# which that extra omits, so it is added here. matplotlib is already a core dependency.
-# Exact versions: requirements-viz.lock. The core install never needs any of these.
+# Live visualisation (src/wildlife/viz/web.py + compare.py). Streamlit is the only UI dependency; the map
+# itself is NumPy + the standard library, so the core install never needs it.
+# Exact versions: requirements-viz.lock.
 viz = [
-    "solara>=1.65.2",
-    "altair",
-    "networkx",
-    "starlette",
+    "streamlit>=1.37",
 ]
 
 [tool.setuptools.packages.find]

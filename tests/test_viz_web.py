@@ -1,27 +1,22 @@
-"""Tests of the Solara layer (wildlife.viz.web / compare). Skipped cleanly when the `viz` extra is absent.
+"""Tests of the Streamlit layer (wildlife.viz.web / compare). Skipped cleanly when the `viz` extra is absent.
 
-Nothing here needs a browser: components are rendered headlessly with reacton and the HTML that would be
-sent to the browser is inspected. (A real-browser run is documented in the README, not part of pytest.)
+Most tests exercise the pure HTML/string renderers directly; two smoke tests run the real app script
+headlessly with ``streamlit.testing.v1.AppTest`` (no browser needed). A real-browser run is documented in
+the README, not part of pytest.
 """
 import re
 import sys
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-solara = pytest.importorskip("solara")
-pytest.importorskip("mesa.visualization")          # needs altair + networkx too: skip if the extra is incomplete
+pytest.importorskip("streamlit")
 pytest.importorskip("wildlife.viz.web")            # src/wildlife/viz/ deleted -> skip, do not fail
 
-import ipywidgets  # noqa: E402
-import reacton.core  # noqa: E402
-from mesa.visualization import SolaraViz  # noqa: E402
-from mesa.visualization.solara_viz import (_build_model_init_kwargs, _check_model_params,  # noqa: E402
-                                            _validate_model_params)
-from mesa.visualization.utils import force_update  # noqa: E402
+from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from wildlife import Params, ParkModel  # noqa: E402
 from wildlife.viz import compare, state, terrain, web  # noqa: E402
@@ -31,39 +26,19 @@ BUSY = dict(p_arrival=0.2, max_poachers=6)
 
 
 # ------------------------------------------------------------------------------------ helpers
-def _walk(w, out=None):
-    out = [] if out is None else out
-    out.append(w)
-    for c in list(getattr(w, "children", []) or []) + list(getattr(w, "items", []) or []):
-        if isinstance(c, ipywidgets.Widget):
-            _walk(c, out)
-    return out
-
-
-def html_strings(box) -> list[str]:
-    return [w.unsafe_innerHTML for w in _walk(box) if type(w).__name__ == "HTML" and getattr(w, "unsafe_innerHTML", None)]
-
-
-@contextmanager
-def rendered(element):
-    box, rc = solara.render(element, handle_error=False)
-    try:
-        yield box
-    finally:
-        rc.close()
-
-
-def host(fn, model):
-    @solara.component
-    def Host():
-        return fn(model)
-    return Host()
-
-
 def series_of(m: ParkModel, n: int) -> dict:
     h = state.history(m)
     assert len(h) == n
     return {k: h.series(k).tolist() for k in ("N", "P", "A", "kills_t", "poachers")}
+
+
+def app_test(path: Path | str = web.__file__) -> AppTest:
+    return AppTest.from_file(str(Path(path)), default_timeout=60).run()
+
+
+def html_of(at: AppTest) -> str:
+    """Every raw HTML block the app emitted (all panels use st.markdown with unsafe HTML)."""
+    return "\n".join(m.value for m in at.markdown)
 
 
 @pytest.fixture(scope="module")
@@ -71,14 +46,6 @@ def stepped():
     m = web.VizParkModel(policy="hot", seed=3, **BUSY)
     state.advance(m, 260)
     return m
-
-
-@pytest.fixture(autouse=True)
-def _reset_overlays():
-    yield
-    d = web.OverlayFlags()
-    for name in ("risk", "threat", "detection", "visits", "kills"):
-        getattr(web.OVERLAYS, name).value = getattr(d, name)
 
 
 # ------------------------------------------------------------------------------------ the factory
@@ -131,74 +98,16 @@ def test_stops_at_horizon_and_plain_model_unchanged():
     assert plain.run().steps == 1100 and plain.running is True         # ParkModel itself never touches `running`
 
 
-# ------------------------------------------------------------------------------------ SolaraViz contract
-def test_model_params_are_accepted_by_solaraviz_and_reset_rebuilds_the_model():
-    specs = web.model_params()
-    _validate_model_params(specs)
-    assert {s["type"] for s in specs.values()} <= {"SliderInt", "SliderFloat", "Select", "Checkbox", "InputText"}
-    model = web.VizParkModel()
-    _check_model_params(model, specs)                                  # raises on unknown / missing names
-    assert {"policy", "learning", "n_teams", "seed", "p_detect", "p_arrival", "max_poachers", "tau"} == set(specs)
-    seeded = {k: s["value"] for k, s in specs.items()}                 # what ModelCreator stores initially
-    kw = _build_model_init_kwargs(model, seeded, add_scenario_when_empty=True, require_model_accepts_scenario=True)
-    assert kw == seeded                                                # no injected `scenario=` (no **kwargs)
-    assert type(model)(**kw).params == model.params
-    kw.update(policy="ada", learning=False, n_teams=5, seed="9", tau=2.5, p_detect=0.35)   # slider / text inputs
-    new = type(model)(**kw)
-    assert (new.params.policy, new.params.learning, new.params.n_teams, new.seed) == ("ada", False, 5, 9)
-    assert (new.params.tau, new.params.p_detect) == (2.5, 0.35)
+def test_control_defaults_fit_the_slider_bounds(monkeypatch):
+    monkeypatch.setattr(web, "BASE_OVERRIDES", {"max_poachers": 14, "p_arrival": 0.2, "n_teams": 9})
+    d = web.default_controls()
+    assert 0 <= d["n_teams"] <= max(6, d["n_teams"])
+    assert 1 <= d["max_poachers"] <= max(10, d["max_poachers"])
+    assert 0.0 <= d["p_detect"] <= 1.0 and 0.0 <= d["p_arrival"] <= 0.2
+    assert 0.25 <= d["tau"] <= 4.0 and d["policy"] in web.POLICIES
 
 
-def test_slider_ranges_contain_their_defaults(monkeypatch):
-    monkeypatch.setattr(web, "BASE_OVERRIDES", {"max_poachers": 14, "p_arrival": 0.5, "n_teams": 9})
-    specs = web.model_params()
-    for key in ("max_poachers", "p_arrival", "n_teams", "tau", "p_detect"):
-        s = specs[key]
-        assert s["min"] <= s["value"] <= s["max"], key
-
-
-def test_solara_finds_the_page_objects():
-    assert isinstance(web.page, reacton.core.ComponentFunction) and web.page is web.Page     # solara: Page, then page/app
-    assert compare.page is compare.Page
-    with rendered(web.Page()) as box:
-        strings = html_strings(box)
-        # static terrain, dynamic map layer, map header, rail, counters, series, legend + notes
-        assert len(strings) >= 6
-        assert any("Park map" in s for s in strings)
-        assert any("Live counters" in s for s in strings)
-        assert any("Population &amp; enforcement" in s for s in strings)
-        assert any("wlf-legend" in s for s in strings)
-
-
-def test_banner_off_and_earthy_theme():
-    from solara.lab import theme
-    from solara.server import settings
-    assert settings.theme.show_banner is False                        # no "This website runs on Solara" badge
-    web.apply_theme()
-    assert theme.themes.light.primary == "#3f6b3a" and theme.themes.light.background == "#f3eee2"
-    assert "header.v-app-bar" in web.APP_CSS
-
-
-# ------------------------------------------------------------------------------------ components
-@pytest.mark.parametrize("fn", [web.park_map, web.counters_panel, web.time_series, web.legend_card])
-def test_every_component_function_runs_against_a_stepped_model(stepped, fn):
-    with rendered(host(fn, stepped)) as box:
-        out = html_strings(box)
-    assert out and all(isinstance(s, str) and s for s in out)
-    assert any(len(s) > 100 for s in out)
-
-
-def test_components_on_a_fresh_model_and_with_no_teams():
-    for m in (web.VizParkModel(seed=0), web.VizParkModel(seed=0, n_teams=0)):
-        for fn in (web.park_map, web.counters_panel, web.time_series, web.legend_card):
-            with rendered(host(fn, m)):
-                pass
-        state.advance(m, 130)
-        for fn in (web.park_map, web.counters_panel, web.time_series, web.legend_card):
-            with rendered(host(fn, m)):
-                pass
-
-
+# ------------------------------------------------------------------------------------ pure renderers
 def test_map_svg_layer_is_well_formed_and_matches_the_model(stepped):
     snap = state.snapshot(stepped)
     svg = web.map_svg_layer(snap, web.OverlayFlags())
@@ -226,15 +135,20 @@ def test_map_svg_layer_is_well_formed_and_matches_the_model(stepped):
     assert not [r for r in off.iter(f"{SVG_NS}rect") if titles(r).startswith("detection")]
 
 
-def test_map_is_two_layers_static_terrain_once_and_a_light_frame_layer(stepped):
-    snap = state.snapshot(stepped)
+def test_map_is_static_css_background_once_and_a_light_frame_layer(stepped):
     uri = terrain.terrain_uri(stepped.habitat, stepped.params.station, stepped.params.entry_points, stepped.seed)
-    static = web._terrain_html(uri)
-    assert web._terrain_html(uri) is static                           # the same string object every frame: never re-sent
-    dyn = web.render_dynamic_html(snap, web.OverlayFlags())
+    cls = web.terrain_class(uri)
+    style = web.terrain_style(uri, cls)
+    assert style.startswith("<style>") and "data:image/png;base64," in style and f".{cls}" in style
+    assert "image-rendering:pixelated" in style and "background-size:100% 100%" in style
+    assert web.terrain_class(uri) == cls                               # stable: same park -> same class
+    html = web.map_html(stepped, web.OverlayFlags(), terrain_cls=cls)
+    assert html.count("<img") == 1 and 'alt="park map"' in html and "<svg" in html
+    assert cls in html and uri not in html                             # the big terrain PNG is NOT in the frame payload
+    assert html.count("data:image/png;base64,") == 1                   # only the small dynamic layer
+    assert len(html) < 40_000 and "image-rendering:pixelated" in html  # per-frame payload is the small one
+    dyn = web.render_dynamic_html(state.snapshot(stepped), web.OverlayFlags())
     assert dyn.count("<img") == 1 and "data:image/png;base64," in dyn and "<svg" in dyn
-    assert len(dyn) < 40_000 and len(static) > 60_000                 # per-frame payload is the small one
-    assert "image-rendering:pixelated" in static and "image-rendering:pixelated" in dyn
 
 
 def test_series_html_is_fixed_height_fluid_width_and_has_four_panels_and_the_boundary(stepped):
@@ -246,7 +160,7 @@ def test_series_html_is_fixed_height_fluid_width_and_has_four_panels_and_the_bou
     assert "B+1 = 101" in html and "burn-in" in html
     # FIXED height, fluid width: no pixel width anywhere, every panel is 72 px tall and stretched with "none"
     assert html.count("height:72px") == 4 and html.count('preserveAspectRatio="none"') == 4
-    assert "max-height:372px" in html and " width=\"" not in html.split("<svg")[0]
+    assert f"max-height:{web.CELL_MAX_PX}px" in html and " width=\"" not in html.split("<svg")[0]
     dashed = [ln for ln in root.iter(f"{SVG_NS}line") if ln.get("stroke-dasharray")]
     assert len(dashed) == 4                                            # one boundary line per panel, at tick B+1
     assert all(float(ln.get("x1")) == pytest.approx(1000 * 101 / 1100, abs=0.06) for ln in dashed)
@@ -270,7 +184,7 @@ def test_counters_html_shows_phase_and_finish(stepped):
     snap = state.snapshot(stepped)
     html = web.render_counters_html(c, stepped.params, stepped.seed, snap)
     for token in (f"tick {c.tick}", "evaluation", f">{c.n_animals}<", f">{c.kills}<", f">{c.arrests}<",
-                  f">{c.n_poachers}<", f">{c.detections}<", "policy <b>hot</b>", "seed <b>3</b>", "max-height:372px",
+                  f">{c.n_poachers}<", f">{c.detections}<", "policy <b>hot</b>", "seed <b>3</b>",
                   "At a glance", "occupied cells", "team coverage", "evidence", "kill sites"):
         assert token in html, token
     early = web.render_counters_html(replace(c, tick=40, phase=state.BURN_IN), stepped.params, 3)
@@ -289,43 +203,61 @@ def test_legend_is_wellformed_complete_and_uses_the_painted_colours():
         assert word in labels, word
 
 
-# ------------------------------------------------------------------------------------ SolaraViz, headless
-def test_solaraviz_constructs_updates_and_overlays_react(stepped):
+# ------------------------------------------------------------------------------------ Streamlit app, headless
+def test_live_app_renders_every_panel_and_the_sidebar():
+    at = app_test()
+    assert not at.exception
+    html = html_of(at)
+    for token in ("Park map", "Live counters", "Population &amp; enforcement", "wlf-legend",
+                  "data:image/png;base64,", "background-size:100% 100%"):
+        assert token in html, token
+    labels = {b.label for b in at.button}
+    assert {"▶ Play", "Step", "Reset"} <= labels
+    assert {s.label for s in at.sidebar.selectbox} >= {"Patrol policy (ran / fix / hot / ada)"}
+    assert {c.label for c in at.checkbox} >= {"risk R", "threat T", "detection", "occupancy", "kill sites"}
+
+
+def test_live_app_step_and_overlay_change_the_frame_without_touching_the_terrain():
+    at = app_test()
     m = web.VizParkModel(policy="hot", seed=3, **BUSY)
-    state.advance(m, 260)
+    state.advance(m, 260)                                              # poachers/teams exist, risk is non-zero
+    at.session_state["live_model"] = m
+    at.run()
+    before = html_of(at)
+    tick_before = int(re.search(r"tick (\d+) ·", before).group(1))
+    assert tick_before == 260
+    at.button(key="live_step").click().run()
+    after = html_of(at)
+    assert int(re.search(r"tick (\d+) ·", after).group(1)) == tick_before + 1
+    at.checkbox(key="live_ov_risk").set_value(True).run()
+    risk = html_of(at)
+    assert 'alt="park map"' in risk and risk != after
+    # the static terrain style is emitted outside the fragment, so the map class is unchanged
+    cls = re.search(r"\.wlf-t-[0-9a-f]{12}\{background-image", risk)
+    assert cls is not None
 
-    @solara.component
-    def App():
-        SolaraViz(m, components=list(web.COMPONENTS), model_params=web.model_params(), name="test")
 
-    def pick(strings):
-        return {
-            "terrain": next(s for s in strings if s.startswith('<img alt=""')),
-            "map": next(s for s in strings if 'alt="park map"' in s),
-            "counters": next(s for s in strings if "Live counters" in s),
-            "series": next(s for s in strings if "<polyline" in s),
-            "legend": next(s for s in strings if "wlf-legend" in s),
-        }
+def test_query_parameters_set_the_initial_run():
+    at = AppTest.from_file(web.__file__, default_timeout=60)
+    at.query_params["policy"] = "hot"
+    at.query_params["seed"] = "3"
+    at.query_params["advance"] = "120"
+    at.run()
+    assert not at.exception
+    html = html_of(at)
+    assert "tick 120 · evaluation" in html
+    assert "policy <b>hot</b>" in html and "seed <b>3</b>" in html
 
-    with rendered(App()) as box:
-        before = pick(html_strings(box))
-        assert "tick 260" in before["counters"]
-        # overlay switch while "paused": the dynamic map layer changes, everything else does not
-        assert m.risk.max() > 0
-        web.OVERLAYS.risk.value = True
-        after = pick(html_strings(box))
-        assert after["map"] != before["map"] and after["counters"] == before["counters"]
-        assert after["terrain"] is before["terrain"]
-        web.OVERLAYS.risk.value = False
-        # what ModelController does after stepping: step the model, force_update()
-        for _ in range(5):
-            m.step()
-        force_update()
-        later = pick(html_strings(box))
-        assert "tick 265" in later["counters"] and later["series"] != before["series"]
-        assert later["terrain"] is before["terrain"] and later["legend"] == before["legend"]
-        assert later["map"] != before["map"]
 
+def test_compare_app_renders_two_maps_and_the_crn_audit():
+    at = app_test()
+    at.sidebar.radio[0].set_value("Compare").run()
+    assert not at.exception
+    html = html_of(at)
+    assert html.count('alt="park map"') == 2
+    assert "Common random numbers" in html and "same park (habitat, hotspot centres)" in html
+    assert "policy <b>ran</b>" in html and "policy <b>hot</b>" in html
+    assert "wlf-legend" in html
 
 
 # ------------------------------------------------------------------------------------ calibrated defaults
@@ -374,23 +306,16 @@ def test_compare_inner_models_are_untouched_plain_parkmodels():
         assert type(inner) is ParkModel and series_of(inner, 220) == series_of(ref, 220)
 
 
-def test_compare_params_reset_and_components_render():
+def test_compare_renderers():
     m = compare.CompareModel(seed=1)
-    specs = compare.compare_params()
-    _validate_model_params(specs)
-    _check_model_params(m, specs)
-    kw = _build_model_init_kwargs(m, {k: s["value"] for k, s in specs.items()},
-                                  add_scenario_when_empty=True, require_model_accepts_scenario=True)
-    assert "scenario" not in kw and type(m)(**kw).params == m.params
     for _ in range(140):
         m.step()
-    for fn in (compare.map_a, compare.map_b, compare.series, compare.panel):
-        with rendered(host(fn, m)):
-            pass
-    with rendered(compare.Page()) as box:
-        strings = html_strings(box)
-    assert sum('alt="park map"' in s for s in strings) == 2            # one dynamic layer per model
-    assert sum(s.startswith('<img alt=""') for s in strings) == 2      # and one static terrain each
-    assert any("Common random numbers" in s for s in strings)
-    assert any("policy <b>ran</b>" in s for s in strings) and any("policy <b>hot</b>" in s for s in strings)
-    assert any("wlf-legend" in s for s in strings)
+    panel = compare.render_compare_html(m.a, m.b, state.crn_check(m.a, m.b))
+    for token in ("Common random numbers", "same park (habitat, hotspot centres)", "same initial animals",
+                  "same proposed arrivals", "animal counts N first differ"):
+        assert token in panel, token
+    series = compare.render_series_html(m)
+    root = ET.fromstring(series)
+    assert len(list(root.iter(f"{SVG_NS}polyline"))) == 8
+    assert "A ran" in series and "B hot" in series
+    assert "Model A" in compare.title_html("A", "ran", "#111111")

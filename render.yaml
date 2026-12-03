@@ -1,4 +1,4 @@
-# Render Blueprint: a free Docker web service running the Solara visualisation.
+# Render Blueprint: a free Docker web service running the Streamlit visualisation.
 #
 # Connect this repository in Render ("New +" -> "Blueprint"), pick this repo, and Render reads this
 # file. The free plan sleeps after ~15 minutes without traffic and wakes on the next request
@@ -12,5 +12,5 @@ services:
     region: oregon
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /
+    healthCheckPath: /_stcore/health
     autoDeployTrigger: commit
