@@ -1,7 +1,7 @@
 """Pixel-art rendering of the park (pure NumPy and the standard library: no Streamlit, no Mesa).
 
 The map is painted as an illustrated aerial valley instead of a plain heat-map. It is built as an *index
-image* into a fixed 32-colour palette, so every pixel of the static terrain is one of those colours (no
+image* into a fixed 38-colour palette, so every pixel of the static terrain is one of those colours (no
 continuous shading, no anti-aliasing, no stray colours). The composition follows the reference valley:
 
   * forest covers 30-45 % of the park, on the high-habitat cells and the corners;
@@ -12,7 +12,7 @@ continuous shading, no anti-aliasing, no stray colours). The composition follows
   * meadow is the calm remainder.
 
 The STATIC terrain (``paint_terrain``) is painted once per park from ``model.habitat`` and cached. The
-DYNAMIC layer (``paint_dynamic``) is a transparent PNG holding the animals (a 6 x 5 outlined tan deer, two
+DYNAMIC layer (``paint_dynamic``) is a transparent PNG holding the animals (a 7 x 5 outlined tan deer, two
 mirrored variants, up to ``MAX_SPRITES`` per cell) and the optional risk / threat / occupancy / kill
 overlays, which are banded and ordered-dithered rather than smooth.
 
@@ -401,7 +401,8 @@ def parcel_areas(habitat: np.ndarray, seed: int = 0, station: tuple[int, int] = 
     d = _composition(habitat, seed, station)
     ids = d["parcel_id"][d["field"]]
     ids = ids[ids >= 0]
-    return np.bincount(ids, minlength=len(d["sites"]))[1:].astype(float)
+    counts = np.bincount(ids, minlength=len(d["sites"]))
+    return counts[counts > 0].astype(float)
 
 
 # ------------------------------------------------------------------------------------ the static terrain
