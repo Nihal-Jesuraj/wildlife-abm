@@ -4,7 +4,7 @@ Tick index t = model.steps is 1-based (Mesa increments `steps` before `step()` r
 
 Phases (Mesa shuffles agents *inside* a phase with model.random; decisions use the five streams):
   0  at t = B+1 only: create the RangerTeams at the station, reset recency
-  1  decay of the risk map R and the threat map T
+  1  decay of the risk map R, threat map T, and optional kill-evidence TTL
   2  arrivals  (coin and entry index drawn every tick, whether or not a poacher can enter)
   3  animals   (move -> die -> reproduce, birth probability from N-hat at the start of the phase)
   4  poachers  (state machine)
@@ -61,6 +61,7 @@ class ParkModel(Model):
         self.animal_count = np.zeros(shape, dtype=np.int64)
         self.kill_map = np.zeros(shape, dtype=np.int64)       # where kills happened (Q4 heatmaps)
         self.evidence: list[tuple[int, int]] = []
+        self._evidence_ticks: list[int] = []
 
         self.n_animals = 0
         self.births = self.deaths = 0
@@ -106,6 +107,10 @@ class ParkModel(Model):
 
     def other_targets(self, team) -> list:
         return [o.target for o in self.teams if o is not team and o.target is not None]
+
+    def add_evidence(self, x: int, y: int) -> None:
+        self.evidence.append((x, y))
+        self._evidence_ticks.append(int(self.steps))
 
     # --------------------------------------------------------------------- animal helpers
     def spawn_animal(self, x: int, y: int) -> Animal:
@@ -191,6 +196,10 @@ class ParkModel(Model):
         # Phase 1: decay
         self.risk *= p.delta_R
         self.threat *= p.delta_T
+        if p.evidence_ttl is not None and self.evidence and len(self._evidence_ticks) == len(self.evidence):
+            kept = [(ev, et) for ev, et in zip(self.evidence, self._evidence_ticks) if (t - et) <= p.evidence_ttl]
+            self.evidence = [ev for ev, _ in kept]
+            self._evidence_ticks = [et for _, et in kept]
 
         # Phase 2: arrivals (always draw, so the proposed schedule is shared across conditions)
         rng = self.streams.arrival
