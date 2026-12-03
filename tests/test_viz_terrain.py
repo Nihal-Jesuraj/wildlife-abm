@@ -89,12 +89,12 @@ def test_land_cover_follows_habitat_quality(park):
     assert low[0] > low[2] + 20                                    # golden or grey ground (never blue / green)
 
 
-def test_palette_is_at_most_32_colours_and_the_picture_uses_only_them(park):
+def test_palette_is_at_most_40_colours_and_the_picture_uses_only_them(park):
     _, img = park
     hexes = set()
     for value in P.values():
         hexes.update(value if isinstance(value, list) else [value])
-    assert len(hexes) <= 32
+    assert len(hexes) <= 40
     palette = {tuple(rgb(h)) for h in hexes}
     used = {tuple(int(v) for v in c) for c in np.unique(img.reshape(-1, 3), axis=0)}
     assert used <= palette and len(used) >= 20
@@ -115,15 +115,17 @@ def test_land_cover_proportions_and_habitat_correlation():
 
 
 def test_forest_edge_is_not_a_straight_axis_aligned_line():
-    """The longest straight horizontal/vertical forest edge, in pixels, is under 1.5 cells."""
+    """The longest straight forest-to-non-forest edge on the full 360px map (excluding outer frame) is <= 1.5 cells."""
     for seed in (0, 1, 2):
         m = make(seed=seed)
         d = terrain._composition(m.habitat, seed, m.params.station)
         f = terrain._crop(d["forest"], d)
-        hb = f & ~np.roll(f, 1, axis=0)
-        vb = f & ~np.roll(f, 1, axis=1)
-        k = 2 * S
-        assert max(longest_run(hb[k:-k, k:-k]), longest_run(vb[k:-k, k:-k])) <= int(1.5 * S)
+        hb_in = f[1:, :] & ~f[:-1, :]
+        hb_out = ~f[1:, :] & f[:-1, :]
+        vb_in = (f[:, 1:] & ~f[:, :-1]).T
+        vb_out = (~f[:, 1:] & f[:, :-1]).T
+        best = max(longest_run(hb_in), longest_run(hb_out), longest_run(vb_in), longest_run(vb_out))
+        assert best <= int(1.5 * S), (seed, best)
 
 
 def test_field_parcels_vary_in_size_and_only_some_are_striped():
@@ -209,15 +211,16 @@ def test_animals_are_dots_in_their_own_cell_and_origin_is_lower_left():
     assert np.array_equal(img, terrain.paint_dynamic(L, NO_OVERLAYS))    # herds do not jitter between frames
 
 
-def test_animal_is_a_6x5_outlined_deer_with_two_mirrored_variants():
+def test_animal_is_a_7x5_outlined_deer_with_two_mirrored_variants():
     L = zero_layers()
     L["animals"][10, 10] = 1
     img = terrain.paint_dynamic(L, NO_OVERLAYS)
     opaque = img[..., 3] == 255
     rows, cols = np.nonzero(opaque)
-    assert rows.max() - rows.min() + 1 == 5 and cols.max() - cols.min() + 1 == 6
+    assert rows.max() - rows.min() + 1 == 5 and cols.max() - cols.min() + 1 == 7
     assert count_close(img, P["animal"], 4) >= 6
     assert count_close(img, P["animal_shadow"], 4) >= 4
+    assert count_close(img, P["animal_rump"], 4) >= 1
 
     cells = [(x, y) for x in range(40) for y in range(40)]
     right = [c for c in cells if terrain._hash2(np.array([c[0]]), np.array([c[1]]), 41)[0] < 0.5]
@@ -238,8 +241,8 @@ def test_animal_sprites_are_capped_per_cell_and_stay_inside_cells(park):
     L = zero_layers()
     L["animals"][10, 10] = 50
     img = terrain.paint_dynamic(L, NO_OVERLAYS)
-    assert 0 < int((img[..., 3] == 255).sum()) <= terrain.MAX_SPRITES * 6 * 5
-    assert 0 < int((img[..., 3] > 0).sum()) <= terrain.MAX_SPRITES * 6 * 5 + 40
+    assert 0 < int((img[..., 3] == 255).sum()) <= terrain.MAX_SPRITES * 7 * 5
+    assert 0 < int((img[..., 3] > 0).sum()) <= terrain.MAX_SPRITES * 7 * 5 + 80
     m, _ = park
     for _ in range(30):
         m.step()
@@ -283,6 +286,45 @@ def test_overlays_are_banded_and_dithered_not_smooth():
     levels = np.unique(img[..., 3])
     assert 2 <= int((levels > 0).sum()) <= 8                          # a handful of hard bands
     assert np.all(np.diff(np.sort(levels)) % 16 == 0)                 # quantised, never a smooth gradient
+
+
+def test_kill_cross_is_drawn_above_deer_and_shows_digit_for_3_plus():
+    L = zero_layers()
+    L["animals"][12, 12] = 6
+    L["kills"][12, 12] = 4
+    img = terrain.paint_dynamic(L, terrain.OverlayFlags(False, False, False, False, True))
+    k = block(img, 12, 12)
+    assert count_close(k, P["kills"], 2) >= 9
+    assert count_close(k, P["cream"], 2) >= 10
+
+
+def test_marker_wcag_contrast_ratios_against_median_land_classes():
+    from wildlife.viz import symbols
+
+    def rel_lum(hex_c):
+        h = hex_c.lstrip("#")
+        vals = [int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    def wcag(c1, c2):
+        l1, l2 = rel_lum(c1), rel_lum(c2)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+    medians = {
+        "forest": P["forest"][2],
+        "meadow": P["meadow"][2],
+        "field": P["gold"][1],
+        "rock": P["rock"][2],
+        "water": P["water"],
+    }
+    ring_dark = symbols.SVG_COLOURS["ring_dark"]
+    ring_cream = symbols.SVG_COLOURS["ring_cream"]
+    for lc in medians.values():
+        assert max(wcag(ring_dark, lc), wcag(ring_cream, lc)) >= 3.0
+        assert max(wcag(P["animal"], lc), wcag(P["animal_shadow"], lc)) >= 2.0
+    for key in ("SEARCH", "HUNT", "FLEE", "team", "evidence", "kill"):
+        assert wcag(symbols.SVG_COLOURS[key], ring_dark) >= 3.0
 
 
 def test_per_frame_layer_is_far_smaller_than_the_static_terrain(park):

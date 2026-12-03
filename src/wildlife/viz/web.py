@@ -37,50 +37,72 @@ import streamlit as st
 from wildlife import ParkModel
 from wildlife.params import POLICIES, Params
 from wildlife.runner import build_params
-from wildlife.viz import state, terrain
+from wildlife.viz import state, symbols, terrain
 from wildlife.viz.terrain import PALETTE, OverlayFlags
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CALIBRATED_JSON = REPO_ROOT / "experiments" / "calibrated_params.json"
 
 LIVE_INTERVAL_S = 0.15         # Streamlit fragment timer: about 6.7 frames/s while playing
-MAP_PX = terrain.SCALE * 40    # the map is shown 1:1 (360 px) so every painted pixel is a whole screen pixel
+MAP_PX = terrain.SCALE * 40    # 1:1 standard size (360 px); Large = 2 * MAP_PX (720 px)
+MAP_SIZES = {"Standard (360 px)": MAP_PX, "Large (720 px)": MAP_PX * 2}
 CELL_MAX_PX = 430              # maximum height of the counters / series cards: nothing grows past a 720 px window
 
 # ------------------------------------------------------------------------------------ colours / legend
-COLOURS = {
-    "SEARCH": "#e8942a", "HUNT": "#c93a2e", "FLEE": "#8a4aa8",
-    "team": "#2f6f9e", "evidence": "#e8c84a",
-    "series_N": "#3f7a3a", "series_P": "#b4553a", "series_A": "#3d6f9e", "series_poachers": "#c47a24",
-    "model_a": "#2f6f9e", "model_b": "#c47a24",
-}
+COLOURS = dict(symbols.SVG_COLOURS)
 
-# (shape, colour, label): the single source of the legend in the app and in the README
-LEGEND = (
-    ("cell", PALETTE["forest"][3], "forest: high habitat quality"),
-    ("cell", PALETTE["meadow"][2], "meadow: medium"),
-    ("cell", PALETTE["gold"][2], "golden fields: poor habitat"),
-    ("cell", PALETTE["rock"][3], "rock outcrops: scenery"),
-    ("cell", PALETTE["water"], "stream: scenery"),
-    ("cell", PALETTE["trail"], "dirt trails: scenery"),
-    ("dot", PALETTE["animal"], "animal: a 6 x 5 deer, up to 8 per cell"),
-    ("circle", COLOURS["SEARCH"], "poacher: SEARCH"),
-    ("circle", COLOURS["HUNT"], "poacher: HUNT"),
-    ("circle", COLOURS["FLEE"], "poacher: FLEE"),
-    ("square", COLOURS["team"], "ranger team (dashed line = target)"),
-    ("diamond", COLOURS["evidence"], "evidence item"),
-    ("house", PALETTE["roof"], "ranger station"),
-    ("house", PALETTE["roof_lo"], "cottage: scenery"),
-    ("gate", PALETTE["wood"], "entry gate"),
-    ("cell", PALETTE["risk"], "risk map R (switch)"),
-    ("cell", PALETTE["threat"], "threat map T (switch)"),
-    ("cell", PALETTE["visits"], "team occupancy (switch)"),
-    ("cell", PALETTE["kills"], "kill sites (switch)"),
+# Grouped legend entries: (group_title, ((kind_type, kind_key, label, overlay_key_or_None), ...))
+# Every swatch is rendered from the same sprite/SVG definitions as the map via wildlife.viz.symbols.
+LEGEND_GROUPS = (
+    ("Habitat", (
+        ("raster", "forest", "forest: high habitat quality", None),
+        ("raster", "meadow", "meadow: medium habitat", None),
+        ("raster", "gold", "open fields: poor habitat", None),
+    )),
+    ("Scenery", (
+        ("raster", "rock", "rock outcrops: scenery only", None),
+        ("raster", "trail", "dirt trails: scenery only", None),
+        ("raster", "water", "stream: scenery only; does not affect movement", None),
+        ("raster", "bridge", "wooden bridge: scenery only", None),
+        ("raster", "cottage", "cottages: scenery only", None),
+        ("raster", "hedge", "hedgerows: scenery only", None),
+    )),
+    ("Animals and people", (
+        ("raster", "deer", "deer herd", None),
+        ("svg", "SEARCH", "poacher: SEARCH", None),
+        ("svg", "HUNT", "poacher: HUNT", None),
+        ("svg", "FLEE", "poacher: FLEE", None),
+        ("svg", "team", "ranger team", None),
+        ("svg", "target", "target line and ring", None),
+    )),
+    ("Places", (
+        ("raster", "station", "ranger station", None),
+        ("raster", "gate", "entry gate", None),
+    )),
+    ("Marks", (
+        ("svg", "evidence", "evidence item", None),
+        ("raster", "kill_cross", "kill site cross (switch)", "kills"),
+        ("raster", "kill_digit", "kill count (3+ kills)", "kills"),
+        ("svg", "detection", "detection region (switch)", "detection"),
+    )),
+    ("Overlays", (
+        ("raster", "risk", "risk map R (switch)", "risk"),
+        ("raster", "threat", "threat map T (switch)", "threat"),
+        ("raster", "visits", "team occupancy (switch)", "visits"),
+    )),
 )
+LEGEND = tuple(item for _, items in LEGEND_GROUPS for item in items)
 
 OVERLAY_KEYS = ("risk", "threat", "detection", "visits", "kills")
 OVERLAY_LABELS = {"risk": "risk R", "threat": "threat T", "detection": "detection",
                   "visits": "occupancy", "kills": "kill sites"}
+OVERLAY_DOTS = {
+    "risk": PALETTE["risk"],
+    "threat": PALETTE["threat"],
+    "detection": PALETTE["cream"],
+    "visits": PALETTE["visits"],
+    "kills": PALETTE["kills"],
+}
 
 
 # ------------------------------------------------------------------------------------ map: SVG marker layer
@@ -91,7 +113,7 @@ def _f(v: float) -> str:
 def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
     """Markers and lines in cell units: viewBox is (0, 0, W, H), park cell (x, y) is centred on
     (x + 0.5, H - y - 0.5), so the lower-left origin of the park is the lower-left of the picture.
-    Every marker has a dark outline and a light halo, so it reads on forest, grass and rock alike."""
+    Every marker uses shared definitions in ``symbols.py`` with a dark outer ring and cream inner halo."""
     W, H = snap.width, snap.height
 
     def px(x):
@@ -109,46 +131,29 @@ def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
                    f'<title>entry gate ({ex}, {ey})</title></rect>')
     if flags.detection:
         for (x0, y0, x1, y1) in snap.detection_boxes:
-            rect = f'x="{_f(x0 + 0.5)}" y="{_f(H - y1 - 0.5)}" width="{_f(x1 - x0)}" height="{_f(y1 - y0)}"'
-            out.append(f'<rect {rect} fill="none" stroke="#000" stroke-opacity=".42" stroke-width="0.22"/>')
-            out.append(f'<rect {rect} fill="#fff" fill-opacity="0.07" stroke="#fff" stroke-width="0.11" '
-                       f'stroke-dasharray="0.45 0.3"><title>detection region (d∞ ≤ r_detect)</title></rect>')
+            out.append(symbols.detection_svg_elements(
+                x0 + 0.5, H - y1 - 0.5, x1 - x0, y1 - y0,
+                title="detection region (d∞ ≤ r_detect)",
+            ))
     for (ex, ey) in snap.evidence:
-        cx, cy, r = px(ex), py(ey), 0.48
-        d = f"M{_f(cx)},{_f(cy - r)}L{_f(cx + r)},{_f(cy)}L{_f(cx)},{_f(cy + r)}L{_f(cx - r)},{_f(cy)}Z"
-        out.append(f'<path d="{d}" fill="{COLOURS["evidence"]}" stroke="#1a1408" stroke-width="0.15">'
-                   f'<title>evidence ({ex}, {ey})</title></path>')
+        out.append(symbols.evidence_svg_elements(px(ex), py(ey), title=f"evidence ({ex}, {ey})"))
     for t in snap.teams:                                             # target lines under the markers
         if t.target is not None and (t.target[0], t.target[1]) != (t.x, t.y):
-            a = (_f(px(t.x)), _f(py(t.y)), _f(px(t.target[0])), _f(py(t.target[1])))
-            out.append(f'<line x1="{a[0]}" y1="{a[1]}" x2="{a[2]}" y2="{a[3]}" stroke="#000" stroke-opacity=".45" stroke-width="0.32"/>')
-            out.append(f'<line x1="{a[0]}" y1="{a[1]}" x2="{a[2]}" y2="{a[3]}" stroke="#8cc8ef" stroke-width="0.17" stroke-dasharray="0.5 0.35"/>')
-            out.append(f'<circle cx="{a[2]}" cy="{a[3]}" r="0.58" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="0.30"/>')
-            out.append(f'<circle cx="{a[2]}" cy="{a[3]}" r="0.58" fill="none" stroke="#8cc8ef" stroke-width="0.16">'
-                       f'<title>team {t.index} target {t.target}</title></circle>')
+            out.append(symbols.target_svg_elements(
+                px(t.x), py(t.y), px(t.target[0]), py(t.target[1]),
+                title=f"team {t.index} target {t.target}",
+            ))
     for pm in snap.poachers:
-        r = 0.68 if pm.mode == "HUNT" else 0.56
-        out.append(f'<circle cx="{_f(px(pm.x))}" cy="{_f(py(pm.y))}" r="{_f(r + 0.14)}" fill="#fff" fill-opacity=".82"/>')
-        out.append(f'<circle cx="{_f(px(pm.x))}" cy="{_f(py(pm.y))}" r="{r}" fill="{COLOURS[pm.mode]}" stroke="#14100a" '
-                   f'stroke-width="0.16"><title>poacher {pm.uid}: {pm.mode}, kills this trip {pm.kills}, cell ({pm.x}, {pm.y})</title></circle>')
-        # a tiny mode glyph: magnifier (SEARCH), crosshair (HUNT), chevron (FLEE)
-        if pm.mode == "HUNT":
-            out.append(f'<path d="M{_f(px(pm.x) - 0.24)},{_f(py(pm.y))}h0.48M{_f(px(pm.x))},{_f(py(pm.y) - 0.24)}v0.48" '
-                       f'stroke="#fff" stroke-width="0.10"/>')
-        elif pm.mode == "SEARCH":
-            out.append(f'<circle cx="{_f(px(pm.x) - 0.05)}" cy="{_f(py(pm.y) - 0.05)}" r="0.15" fill="none" stroke="#fff" stroke-width="0.09"/>')
-            out.append(f'<path d="M{_f(px(pm.x) + 0.08)},{_f(py(pm.y) + 0.08)}l0.16,0.16" stroke="#fff" stroke-width="0.09"/>')
-        else:
-            out.append(f'<path d="M{_f(px(pm.x) - 0.18)},{_f(py(pm.y) + 0.12)}L{_f(px(pm.x))},{_f(py(pm.y) - 0.12)}'
-                       f'L{_f(px(pm.x) + 0.18)},{_f(py(pm.y) + 0.12)}" fill="none" stroke="#fff" stroke-width="0.10"/>')
+        out.append(symbols.poacher_svg_elements(
+            px(pm.x), py(pm.y), pm.mode,
+            title=f"poacher {pm.uid}: {pm.mode}, kills this trip {pm.kills}, cell ({pm.x}, {pm.y})",
+        ))
     for t in snap.teams:
-        cx, cy = px(t.x), py(t.y)
         tgt = "none yet" if t.target is None else f"({t.target[0]}, {t.target[1]})"
-        out.append(f'<rect x="{_f(cx - 0.68)}" y="{_f(cy - 0.68)}" width="1.36" height="1.36" rx="0.18" fill="#0b0b0b" fill-opacity=".72"/>')
-        out.append(f'<rect x="{_f(cx - 0.58)}" y="{_f(cy - 0.58)}" width="1.16" height="1.16" rx="0.14" fill="{COLOURS["team"]}" stroke="#fff" '
-                   f'stroke-width="0.13"><title>team {t.index} at ({t.x}, {t.y}), target {tgt}</title></rect>')
-        out.append(f'<text x="{_f(cx)}" y="{_f(cy + 0.04)}" text-anchor="middle" dominant-baseline="central" '
-                   f'font-size="0.86" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">{t.index}</text>')
+        out.append(symbols.team_svg_elements(
+            px(t.x), py(t.y), str(t.index),
+            title=f"team {t.index} at ({t.x}, {t.y}), target {tgt}",
+        ))
     return (f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" '
             f'style="position:absolute;inset:0;width:100%;height:100%">' + "".join(out) + "</svg>")
 
@@ -177,7 +182,7 @@ def terrain_style(uri: str, cls: str | None = None) -> str:
 def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags) -> str:
     """Per-frame layer: transparent PNG (animals + enabled overlays) and the SVG markers."""
     uri = terrain.dynamic_uri(snap.layers, flags)
-    return (f'<img alt="park map" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
+    return (f'<img alt="park map" title="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
             f'image-rendering:pixelated;display:block"/>' + map_svg_layer(snap, flags))
 
 
@@ -191,50 +196,68 @@ def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int 
     uri = terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0))
     cls = terrain_cls or terrain_class(uri)
     header = title or _map_header(model)
-    return (f'<div class="wlf-mapcard" style="width:{size_px}px">{header}'
-            f'<div class="wlf-map {cls}" style="width:{size_px}px;height:{size_px}px">'
+    return (f'<div class="wlf-mapcard" title="" style="width:{size_px}px;max-width:100%">'
+            f'{header}'
+            f'<div class="wlf-map {cls}" title="" style="width:{size_px}px;height:{size_px}px;max-width:100%;aspect-ratio:1/1">'
             f'{render_dynamic_html(state.snapshot(model), flags)}</div></div>')
 
 
 # ------------------------------------------------------------------------------------ legend / counters
-def _swatch(shape: str, colour: str) -> str:
-    ink = 'stroke="#222" stroke-width="1"'
-    body = {
-        "circle": f'<circle cx="7" cy="7" r="5" fill="{colour}" {ink}/>',
-        "square": f'<rect x="2" y="2" width="10" height="10" rx="2" fill="{colour}" {ink}/>',
-        "diamond": f'<polygon points="7,1 13,7 7,13 1,7" fill="{colour}" {ink}/>',
-        "cell": f'<rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="{colour}" {ink}/>',
-        "dot": (f'<rect x="3" y="4" width="8" height="4" rx="1.5" fill="{colour}" {ink}/>'
-                f'<rect x="3" y="8" width="8" height="2" fill="#33210f"/>'),
-        "house": (f'<polygon points="1,7.2 7,1 13,7.2" fill="{colour}" {ink}/>'
-                  f'<rect x="2.5" y="7.2" width="9" height="5.2" fill="{PALETTE["wall"]}" {ink}/>'),
-        "gate": (f'<rect x="1" y="2" width="2.4" height="10" fill="{colour}" {ink}/>'
-                 f'<rect x="10.6" y="2" width="2.4" height="10" fill="{colour}" {ink}/>'
-                 f'<rect x="1" y="2" width="12" height="2.2" fill="{colour}" {ink}/>'),
-    }[shape]
-    return f'<svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:-3px;margin-right:5px">{body}</svg>'
+def _legend_swatch_html(kind_type: str, kind_key: str) -> str:
+    if kind_type == "raster":
+        uri = symbols.swatch_data_uri(kind_key, scale=2)
+        rgba = symbols.swatch_rgba(kind_key)
+        h, w = rgba.shape[:2]
+        # Keep display at crisp integer 2x up to 18px box (contain pixelated)
+        return (f'<span class="wlf-swbox">'
+                f'<img alt="{kind_key}" title="" src="{uri}" width="{w * 2}" height="{h * 2}" '
+                f'style="max-width:20px;max-height:18px;width:auto;height:auto;image-rendering:pixelated;display:block"/>'
+                f'</span>')
+    return f'<span class="wlf-swbox">{symbols.legend_svg_swatch(kind_key)}</span>'
 
 
-def legend_html() -> str:
-    items = "".join(f'<span class="wlf-leg">{_swatch(s, c)}{label}</span>' for s, c, label in LEGEND)
-    return f'<div class="wlf-legend">{items}</div>'
+def legend_html(flags: OverlayFlags | None = None, compact: bool = False) -> str:
+    """Grouped legend whose swatches come directly from ``wildlife.viz.symbols`` at 2x pixelated scale."""
+    groups_html = []
+    for heading, items in LEGEND_GROUPS:
+        item_bits = []
+        for kind_type, kind_key, label, ov_key in items:
+            off = (flags is not None and ov_key is not None and not bool(getattr(flags, ov_key, True)))
+            cls = "wlf-leg wlf-leg-off" if off else "wlf-leg"
+            item_bits.append(f'<span class="{cls}">{_legend_swatch_html(kind_type, kind_key)}<span>{label}</span></span>')
+        groups_html.append(
+            f'<div class="wlf-leg-group">'
+            f'<div class="wlf-leg-head">{heading}</div>'
+            f'<div class="wlf-leg-items">{"".join(item_bits)}</div>'
+            f'</div>'
+        )
+    wrap_cls = "wlf-legend wlf-legend-compact" if compact else "wlf-legend"
+    return f'<div class="{wrap_cls}" title="">{"".join(groups_html)}</div>'
 
 
-def _activity_html(snap: state.Snapshot) -> str:
-    """A compact 'at a glance' strip under the KPI tiles: poacher modes and map coverage."""
+def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> str:
+    """A compact 'at a glance' strip under the KPI tiles: poacher modes, coverage, and kill activity."""
     animals = snap.layers["animals"]
     occupied = int((animals > 0).sum())
     visited = int((snap.layers["visits"] > 0).sum())
-    killsites = int((snap.layers["kills"] > 0).sum())
     cells = snap.width * snap.height
     modes = {m: sum(pm.mode == m for pm in snap.poachers) for m in ("SEARCH", "HUNT", "FLEE")}
     mode_bits = "".join(
         f'<span class="wlf-mode"><i style="background:{COLOURS[m]}"></i>{m.title()} <b>{n}</b></span>'
         for m, n in modes.items())
 
-    def mini(label, value, sub):
+    if hist is not None and len(hist):
+        nz = np.nonzero(hist.kills_t > 0)[0]
+        last_kill = f"last kill: tick {int(hist.ticks[nz[-1]])}" if len(nz) else "last kill: none yet"
+        recent_50 = int(hist.kills_t[-50:].sum())
+    else:
+        last_kill = "last kill: none yet"
+        recent_50 = 0
+
+    def mini(label, value, sub, style=""):
+        val_style = f' style="{style}"' if style else ""
         return (f'<div class="wlf-mini"><div class="wlf-mini-label">{label}</div>'
-                f'<div class="wlf-mini-value">{value}</div><div class="wlf-mini-sub">{sub}</div></div>')
+                f'<div class="wlf-mini-value"{val_style}>{value}</div><div class="wlf-mini-sub">{sub}</div></div>')
 
     return (
         '<div class="wlf-activity">'
@@ -243,13 +266,15 @@ def _activity_html(snap: state.Snapshot) -> str:
         + mini("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park")
         + mini("team coverage", visited, "cells visited")
         + mini("evidence", len(snap.evidence), "items on the map")
-        + mini("kill sites", killsites, "cells with kills")
+        + mini("kills", last_kill, f"{recent_50} kills in the last 50 ticks",
+               style=f"color:{COLOURS['kill']};font-size:12.5px")
         + '</div></div>'
     )
 
 
 def render_counters_html(c: state.Counters, params: Params, seed: int,
-                         snap: state.Snapshot | None = None) -> str:
+                         snap: state.Snapshot | None = None,
+                         hist: state.History | None = None) -> str:
     done = c.tick >= c.horizon
     phase_col = "#7b7464" if c.phase == state.BURN_IN else "#3f6b3a"
     pct = 100.0 * min(c.tick, c.horizon) / c.horizon
@@ -283,7 +308,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<span class="wlf-chip">p_arrival <b>{params.p_arrival:g}</b></span>'
         f'<span class="wlf-chip">max poachers <b>{params.max_poachers}</b></span>'
         f'<span class="wlf-chip">tau <b>{params.tau:g}</b></span></div>'
-        + (_activity_html(snap) if snap is not None else "")
+        + (_activity_html(snap, hist) if snap is not None else "")
         + '<div class="wlf-read"><div class="wlf-read-title">Reading the run</div><ul>'
           '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections are what make arrests possible.</li>'
           '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; the occupancy map shows where teams have been.</li>'
@@ -525,8 +550,45 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-chip b { color: var(--wlf-ink); }
 .wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
 .wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
-.wlf-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 10.5px; color: var(--wlf-ink); }
-.wlf-leg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wlf-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }
+.wlf-legend-compact { grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }
+.wlf-leg-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.wlf-leg-head { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--wlf-muted);
+  border-bottom: 1px solid var(--wlf-border); padding-bottom: 2px; margin-bottom: 2px; }
+.wlf-leg-items { display: flex; flex-direction: column; gap: 3px; }
+.wlf-leg { display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }
+.wlf-leg-off { opacity: 0.42; filter: grayscale(0.45); }
+.wlf-swbox { width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }
+.wlf-ov-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.wlf-ov-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px;
+  border-radius: 999px; border: 1px solid var(--wlf-border); background: var(--wlf-card2); color: var(--wlf-ink); }
+.wlf-ov-chip.off { opacity: 0.48; }
+.wlf-ov-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #14100a; display: inline-block; flex: 0 0 8px; }
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {
+  gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"] {
+  flex: 0 0 auto !important; width: auto !important; min-width: max-content !important;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px;
+  padding: 2px 10px 2px 7px; margin: 0 !important; white-space: nowrap !important;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0245e; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(2) .stCheckbox label p::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #19d3e6; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(3) .stCheckbox label p::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f5eed8; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(4) .stCheckbox label p::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #fff2b0; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d9332b; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}
 .wlf-activity { margin-top: 11px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
 .wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
   font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wlf-ink); }
@@ -577,9 +639,9 @@ def _overlay_flags(prefix: str) -> OverlayFlags:
     return OverlayFlags(**{key: bool(st.session_state[f"{prefix}_ov_{key}"]) for key in OVERLAY_KEYS})
 
 
-def _overlay_controls(prefix: str, columns: int = 3) -> OverlayFlags:
-    """Five real Streamlit checkboxes (so they work while the fragment is auto-refreshing)."""
-    st.markdown('<div class="wlf-rail-title">Overlays</div>', unsafe_allow_html=True)
+def _overlay_controls(prefix: str, columns: int = 5) -> OverlayFlags:
+    """Five real Streamlit checkboxes styled as compact chips with colour dots directly under the map."""
+    st.markdown('<div class="wlf-ov-anchor"></div><div class="wlf-rail-title">Overlays</div>', unsafe_allow_html=True)
     cols = st.columns(max(1, columns), gap="small")
     for i, key in enumerate(OVERLAY_KEYS):
         with cols[i % len(cols)]:
@@ -678,6 +740,12 @@ def _apply_query_params() -> None:
             pass
     if text("autoplay") is not None and text("autoplay").lower() in ("1", "true", "yes", "on"):
         st.session_state["live_playing"] = True
+    size_qp = text("size")
+    if size_qp is not None:
+        if size_qp.lower() in ("720", "large", "l", "2x"):
+            st.session_state["live_map_size"] = "Large (720 px)"
+        elif size_qp.lower() in ("360", "standard", "s", "1x"):
+            st.session_state["live_map_size"] = "Standard (360 px)"
 
 
 def _init_live() -> None:
@@ -686,6 +754,7 @@ def _init_live() -> None:
         "live_policy": d["policy"], "live_learning": d["learning"], "live_n_teams": d["n_teams"],
         "live_seed": 0, "live_p_detect": d["p_detect"], "live_p_arrival": d["p_arrival"],
         "live_max_poachers": d["max_poachers"], "live_tau": d["tau"], "live_ticks": 1,
+        "live_map_size": "Standard (360 px)",
     }
     for key, value in defaults.items():
         _default_state(key, value)
@@ -723,31 +792,57 @@ def _live_fragment() -> None:
     model = st.session_state.live_model
     model = _playback_controls("live", model, _reset_live)
     _advance(model, "live")
+    st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
+    size_px = MAP_SIZES.get(st.session_state.get("live_map_size", "Standard (360 px)"), MAP_PX)
     flags = _overlay_flags("live")
+    snap = state.snapshot(model)
+    hist = state.history(model)
 
-    left, right = st.columns([1.28, 1.0], gap="medium")
-    with left:
-        st.markdown(map_html(model, flags), unsafe_allow_html=True)
-        _overlay_controls("live", columns=3)
+    def render_map_block():
+        st.markdown(map_html(model, flags, size_px=size_px), unsafe_allow_html=True)
+        flags_now = _overlay_controls("live", columns=5)
         st.markdown(_compass_html()
-                    + '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails, stream, cottages. '
+                    + '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails, stream, bridge, cottages, hedgerows. '
                       'Hover markers for detail.</div>', unsafe_allow_html=True)
-    with right:
-        st.markdown('<div class="wlf-card">' + render_counters_html(
-            state.counters(model), model.params, model.seed, state.snapshot(model)) + '</div>',
-            unsafe_allow_html=True)
+        return flags_now
 
-    st.markdown('<div class="wlf-card" style="margin-top:10px">' + render_series_html(
-        [("", state.history(model), None)], model.params) + '</div>', unsafe_allow_html=True)
-    st.markdown('<div class="wlf-card" style="margin-top:10px">'
-                '<div class="wlf-head"><div><span class="wlf-title">Legend &amp; notes</span> '
-                '<span class="wlf-sub">what the map is showing</span></div></div>'
-                + legend_html()
-                + '<div class="wlf-note" style="margin-top:8px">'
-                f'<b>Defaults:</b> {SOURCE_NOTE}. Forest, meadow and golden fields are the habitat grid; '
-                'rock, trails, the stream and the cottages are scenery. The map origin (0, 0) is the lower-left corner.'
-                '<br><br><b>Speed:</b> raise <b>Ticks per frame</b> to run faster; the timer refreshes about 6.7 times '
-                'per second.</div></div>', unsafe_allow_html=True)
+    if size_px >= 720:
+        # Large (720 px): stack full width so map and counters never overflow 1280x720
+        flags = render_map_block()
+        with st.expander("Compact legend", expanded=False):
+            st.markdown(legend_html(flags, compact=True), unsafe_allow_html=True)
+        st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_counters_html(
+            state.counters(model), model.params, model.seed, snap, hist) + '</div>',
+            unsafe_allow_html=True)
+    else:
+        # Standard (360 px): two columns side by side
+        left, right = st.columns([1.08, 1.22], gap="medium")
+        with left:
+            flags = render_map_block()
+        with right:
+            st.markdown('<div class="wlf-card" title="">' + render_counters_html(
+                state.counters(model), model.params, model.seed, snap, hist) + '</div>',
+                unsafe_allow_html=True)
+            with st.expander("Compact legend", expanded=False):
+                st.markdown(legend_html(flags, compact=True), unsafe_allow_html=True)
+
+    st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
+        [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
+                '<div class="wlf-head"><div><span class="wlf-title">Legend</span> '
+                '<span class="wlf-sub">symbols match the map at 2x scale</span></div></div>'
+                + legend_html(flags)
+                + '</div>', unsafe_allow_html=True)
+    with st.expander("About this run", expanded=False):
+        st.markdown(
+            f'<div class="wlf-note" title="">'
+            f'<b>Defaults:</b> {SOURCE_NOTE}. Forest, meadow and open fields are the habitat grid; '
+            f'rock, trails, the stream, bridge, hedgerows and cottages are scenery only and do not affect movement. '
+            f'The map origin (0, 0) is the lower-left corner.<br><br>'
+            f'<b>Speed:</b> raise <b>Ticks per frame</b> to run faster; the timer refreshes about 6.7 times '
+            f'per second.</div>',
+            unsafe_allow_html=True,
+        )
 
 
 def _live_page() -> None:

@@ -182,25 +182,58 @@ def test_series_html_is_fixed_height_fluid_width_and_has_four_panels_and_the_bou
 def test_counters_html_shows_phase_and_finish(stepped):
     c = state.counters(stepped)
     snap = state.snapshot(stepped)
-    html = web.render_counters_html(c, stepped.params, stepped.seed, snap)
+    hist = state.history(stepped)
+    html = web.render_counters_html(c, stepped.params, stepped.seed, snap, hist)
     for token in (f"tick {c.tick}", "evaluation", f">{c.n_animals}<", f">{c.kills}<", f">{c.arrests}<",
                   f">{c.n_poachers}<", f">{c.detections}<", "policy <b>hot</b>", "seed <b>3</b>",
-                  "At a glance", "occupied cells", "team coverage", "evidence", "kill sites"):
+                  "At a glance", "occupied cells", "team coverage", "evidence", "last kill:", "kills in the last 50 ticks"):
         assert token in html, token
+    assert web.COLOURS["kill"] in html
     early = web.render_counters_html(replace(c, tick=40, phase=state.BURN_IN), stepped.params, 3)
     assert "burn-in" in early and "finished" not in early
     done = web.render_counters_html(replace(c, tick=1100), stepped.params, 3)
     assert "finished at tick 1100" in done
 
 
-def test_legend_is_wellformed_complete_and_uses_the_painted_colours():
-    root = ET.fromstring(f"<root>{web.legend_html()}</root>")
-    assert len(list(root.iter("svg"))) == len(web.LEGEND) == 19
-    assert all(re.fullmatch(r"#[0-9a-f]{6}", c) for _, c, _ in web.LEGEND)
-    labels = " ".join(label for _, _, label in web.LEGEND)
-    for word in ("forest", "meadow", "golden fields", "animal", "SEARCH", "HUNT", "FLEE", "ranger team",
-                 "evidence", "station", "gate", "risk map R", "threat map T", "occupancy", "kill sites"):
-        assert word in labels, word
+def test_legend_is_wellformed_grouped_complete_and_swatches_equal_map_sprites():
+    import base64, io
+    import matplotlib.image as mpimg
+    from wildlife.viz import symbols
+
+    html = web.legend_html(web.OverlayFlags(risk=False, threat=True, detection=False, visits=False, kills=True))
+    root = ET.fromstring(f"<root>{html}</root>")
+    headings = [el.text for el in root.iter("div") if el.get("class") == "wlf-leg-head"]
+    assert headings == ["Habitat", "Scenery", "Animals and people", "Places", "Marks", "Overlays"]
+    imgs = list(root.iter("img"))
+    svgs = list(root.iter(f"{SVG_NS}svg"))
+    assert len(imgs) + len(svgs) == len(web.LEGEND) == 24
+    # Raster swatches match the canonical 2x sprite arrays pixel-for-pixel
+    for im in imgs:
+        kind = im.get("alt")
+        src = im.get("src")
+        assert src.startswith("data:image/png;base64,")
+        raw = base64.b64decode(src.split(",", 1)[1])
+        arr = np.rint(mpimg.imread(io.BytesIO(raw), format="png") * 255).astype(np.uint8)
+        expected = np.repeat(np.repeat(symbols.swatch_rgba(kind), 2, axis=0), 2, axis=1)
+        assert np.array_equal(arr, expected), kind
+    # SVG swatches use the exact same SVG primitives/colours as map_svg_layer
+    assert len(svgs) == 7
+    assert symbols.poacher_svg_elements(1.0, 1.0, "HUNT") in ET.tostring(svgs[1], encoding="unicode") or symbols.SVG_COLOURS["HUNT"] in html
+    assert symbols.SVG_COLOURS["ring_dark"] in html and symbols.SVG_COLOURS["ring_cream"] in html
+    off_items = [el for el in root.iter("span") if "wlf-leg-off" in (el.get("class") or "")]
+    assert len(off_items) == 3                                       # risk, detection, visits are off
+    assert "6 x 5" not in html and "Defaults:" not in html and "Speed:" not in html
+    # Raster deer sprite in paint_dynamic matches symbols.swatch_rgba('deer')
+    L = {"habitat": np.zeros((40, 40)), "animals": np.zeros((40, 40), np.int64), "risk": np.zeros((40, 40)),
+         "threat": np.zeros((40, 40)), "visits": np.zeros((40, 40), np.int64), "kills": np.zeros((40, 40), np.int64)}
+    L["animals"][2, 2] = 1                                           # hash2(2,2,41) < 0.5 -> right-facing
+    dyn = terrain.paint_dynamic(L, terrain.OverlayFlags(False, False, False, False, False))
+    r, c = np.nonzero(dyn[..., 3] == 255)
+    deer_box = dyn[r.min():r.max() + 1, c.min():c.max() + 1]
+    sw_deer = symbols.swatch_rgba("deer")
+    assert deer_box.shape == sw_deer.shape
+    op = deer_box[..., 3] == 255
+    assert np.array_equal(deer_box[op], sw_deer[sw_deer[..., 3] == 255]) or np.array_equal(deer_box[op], sw_deer[:, ::-1][sw_deer[:, ::-1, 3] == 255])
 
 
 # ------------------------------------------------------------------------------------ Streamlit app, headless

@@ -30,6 +30,7 @@ src/wildlife/
   runner.py     importable single-run helper (multiprocessing 'spawn' safe)
   viz/          OPTIONAL live visualisation; deleting this folder changes nothing else
     state.py    ParkModel -> NumPy arrays / lists / small dataclasses (no Streamlit; unit-tested)
+    symbols.py  single canonical sprite & SVG marker registry shared by terrain, map and legend
     terrain.py  the pixel-art painting of the park from the habitat grid (pure NumPy; unit-tested)
     web.py      the Streamlit app: shared renderers + the Live page (only file with the UI framework)
     compare.py  stretch: two models, same seed, side by side (common random numbers)
@@ -82,13 +83,7 @@ streamlit run src/wildlife/viz/web.py
 Use `--server.port 8765 --server.headless true` for a fixed port without a browser. Pick **Live** or
 **Compare** at the top of the sidebar. The same file serves both pages; there is no second command.
 
-**What you see.** A playback row (**▶ Play / ❚❚ Pause**, **Step**, **Reset**) above a two-column layout: the
-**park map** with its overlay switches underneath on the left, the **counters** card on the right, then the **time-series**
-card and the **legend & notes** card across the full width. The counters card also carries an *at a glance*
-strip (occupied cells, team coverage, evidence, kill sites and the poachers' current modes). Panels have a fluid
-width and a fixed maximum height only where it matters (the time-series); nothing is clipped, and the page
-itself scrolls when the viewport is short. The app opens in a warm daylight theme (forest green, field gold,
-cream cards).
+**What you see.** A playback row (**▶ Play / ❚❚ Pause**, **Step**, **Reset**) and a **Map size** selector (**Standard 360 px** two-column layout, or **Large 720 px** stacked layout) above the **park map** with its compact overlay chips underneath, the **counters** card (whose *at a glance* strip reports occupied cells, team coverage, evidence, last kill tick & 50-tick kills, and poacher modes), the **time-series** card, the grouped **Legend** card (using the exact same 2× pixelated sprites and vector glyphs as the map), and an **About this run** expander. Panels have a fluid width and a fixed maximum height only where it matters (the time-series); nothing overflows at 1280×720 or 1920×1080. The app opens in a warm daylight theme (forest green, field gold, cream cards).
 
 ![The app at tick 400](docs/live_midrun.png)
 
@@ -113,46 +108,46 @@ refreshes while the page is open; the run is deterministic, so the same seed and
 same trajectory.
 
 **The look.** The park is painted as a pixel-art aerial valley from `model.habitat`, using an indexed
-32-colour palette (the picture is always exactly those muted colours, never a smooth gradient). The
-composition is fixed per seed: forest on 30-45 % of the park (the high-quality cells around the hotspots),
-grey cliffs on 8-15 % hugging the forest, golden/green field parcels on at most 30 %, and calm meadow for the
+38-colour palette (<= 40 entries; the picture is always exactly those muted colours, never a smooth gradient). The
+composition is fixed per seed: forest on 30-45 % of the park (the high-quality cells around the hotspots, with
+domain-warped boundaries so no edge runs straight for more than 1.5 cells),
+grey cliffs on 8-15 % hugging the forest, golden/yellow-green field parcels on at most 30 %, and calm structured meadow for the
 rest. Cliffs are 3-4 hard rock bands with a dark lower outline and a little scree; fields are irregular
-parcels with hedgerows, and only about 40 % of them carry crop rows (the rows stay within 12 % luminance of
+parcels with soft dark-olive hedgerows and trees, and only about 40 % of them carry crop rows (the rows stay within 12 % luminance of
 the parcel); parcels are smaller near the village and larger away from it. The whole scene is hill-shaded
 from the upper left, with lower-right cast shadows, and painted on a padded canvas then cropped so nothing
-clips at the edge. A stream with a wooden bridge runs along the southern edge, a small hamlet of cottages
-surrounds the red-roofed ranger station, and dirt trails connect each of the four entry gates to the
+clips at the edge. A blue stream with pale banks and a wooden plank bridge runs along the southern edge (scenery only),
+a small hamlet of cottages with yards and garden plots surrounds the red-roofed ranger station, and dirt trails connect each of the four 11 x 9 wooden entry gates to the
 station. Forest, meadow and field classes follow the habitat grid; **the parcel shapes, hedgerows, rock,
-stream, cottages, trees and trails are scenery** drawn from a small local random generator seeded with the
+stream, bridge, cottages, trees and trails are scenery** drawn from a small local random generator seeded with the
 park seed (a seed always paints the same valley, the two panes of compare mode share it, and no model random
-stream is touched). Each animal is a 6 x 5 outlined tan deer (two mirrored variants, one per animal, up to 8
-per cell, with a small clearing under the herd). The painted terrain is installed once as a CSS background on
-the map element, outside the auto-refreshing fragment, so the ~40 KB PNG crosses the websocket once per park;
-each frame sends only a small transparent PNG (animals, overlays) plus the vector markers. Risk, threat and
-occupancy are hard-banded and ordered-dithered rather than smooth; kill sites are a dark tint plus a small
-cross, so a site still reads as a place.
+stream is touched). Each animal is a 7 x 5 outlined warm-tan deer with a cream rump (two mirrored variants,
+herds facing mostly the same way, up to 8 per cell, over a bare olive-brown clearing). The painted terrain is installed once as a CSS background on
+the map element, outside the auto-refreshing fragment, so the PNG crosses the websocket once per park;
+each frame sends only a small transparent PNG (animals, overlays, crimson kill crosses) plus the vector markers. Risk, threat and
+occupancy are hard-banded and ordered-dithered rather than smooth; kill sites draw a bold 7 x 7 crimson "x" with a 1 px cream outline (plus a digit for 3+ kills) above all layers.
 
 ![Terrain before/after](docs/terrain_before_after.png)
 
 *Terrain third pass on seeds 0/1/2: the old renderer (top) used 1,800+ colours and fields covered 76 % of the
-park; the new renderer (bottom) uses a 27-colour subset of the 32-colour palette, with forest 42 %, cliffs
-8-11 %, fields 27 % and meadow 21 %. Labelled 4x crops are in `docs/terrain_crops.png`.*
+park; the new renderer (bottom) uses a 38-colour indexed palette (<= 40), with forest 41-42 %, cliffs
+10-11 %, fields 27 % and meadow 20-22 %. Labelled 4x crops are in `docs/terrain_crops.png` and sprite/WCAG sheets in `docs/sprites_and_contrast_evidence.png`.*
 
 **Colour legend** (also in the legend card).
 
 | Item | Look |
 |---|---|
-| habitat quality | forest = high, meadow = medium, golden/green field parcels = poor; rock, stream, trails and cottages are scenery only |
-| animal | 6 x 5 outlined tan deer, two mirrored variants, one per animal, up to 8 per cell |
-| poacher, SEARCH / HUNT / FLEE | orange / red (larger) / purple circle with a white halo and dark rim; hover for id, kills this trip, cell |
-| ranger team | blue square with its index; dashed blue line and ring = its current target |
-| detection radius | dashed white square around each team: the cells with Chebyshev distance <= `r_detect` |
-| evidence item | yellow diamond |
-| station / entry points | red-roofed station with cottages / wooden gates (hover for the cell) |
+| habitat quality | forest = high, meadow = medium, open fields = poor; rock, stream, bridge, hedgerows, trails and cottages are scenery only |
+| animal | 7 x 5 outlined tan deer with cream rump, two mirrored variants, herds over a bare clearing |
+| poacher, SEARCH / HUNT / FLEE | orange (magnifier) / red (reticle) / purple (double chevron) circle with dark outer ring and cream inner halo |
+| ranger team | blue square with its index, dark outer rim and cream inner halo; dashed blue line with arrowhead and ring = target |
+| detection radius | outline-only dashed square around each team (no fill): the cells with Chebyshev distance <= `r_detect` |
+| evidence item | yellow diamond with dark/cream outline and a glint |
+| station / entry points | red-roofed station with cottages / 11 x 9 wooden gates (hover for the cell) |
 | risk map R (poachers' memory) | crimson banded, ordered-dithered heat map (switch) |
 | threat map T (rangers' memory) | cyan banded, ordered-dithered heat map (switch) |
 | team occupancy (`visits`) | pale yellow banded, ordered-dithered heat map, log-scaled to the current maximum (switch) |
-| kill sites | dark red tint plus a small cross on each kill cell (switch) |
+| kill sites | crimson tint plus a bold 7 x 7 crimson "x" with cream outline above all layers (3+ shows digit) |
 | time-series | animals N, cumulative kills P, arrests A, active poachers, one y-axis each; grey = burn-in, dashed line = tick B + 1 = 101 |
 
 The map is drawn with the origin (0, 0) at the lower left, as in the model. **Compare mode** adds a second map

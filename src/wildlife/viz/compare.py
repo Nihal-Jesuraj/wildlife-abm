@@ -181,14 +181,14 @@ def _fragment() -> None:
 
     web._overlay_controls("cmp", columns=5)
     st.markdown(web._compass_html(), unsafe_allow_html=True)
-    st.markdown('<div class="wlf-card" style="margin-top:10px">' + render_series_html(model) + '</div>',
+    st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(model) + '</div>',
                 unsafe_allow_html=True)
-    st.markdown('<div class="wlf-card" style="margin-top:10px">' + render_compare_html(
+    st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_compare_html(
         model.a, model.b, state.crn_check(model.a, model.b)) + '</div>', unsafe_allow_html=True)
-    st.markdown('<div class="wlf-card" style="margin-top:10px">'
-                '<div class="wlf-head"><div><span class="wlf-title">Legend &amp; notes</span> '
-                '<span class="wlf-sub">both maps use the same colours</span></div></div>'
-                + web.legend_html()
+    st.markdown('<div class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
+                '<div class="wlf-head"><div><span class="wlf-title">Legend</span> '
+                '<span class="wlf-sub">both maps use the same symbols at 2x scale</span></div></div>'
+                + web.legend_html(flags)
                 + '<div class="wlf-note" style="margin-top:8px">Policy A is blue, policy B orange. '
                 'The audit above checks the common-random-numbers design: same park, same initial animals, '
                 'same animals during burn-in and the same proposed arrivals.</div></div>',
