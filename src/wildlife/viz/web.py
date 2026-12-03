@@ -5,17 +5,6 @@
 
 The app only OBSERVES the model: it calls ``model.step()`` and every number drawn here comes from
 ``wildlife.viz.state``. This module (with ``compare.py``) is the only place that imports Streamlit.
-
-Why Streamlit? It is a plain Python server with a small runtime: no Mesa ``SolaraViz`` grid, no Vuetify
-front-end, no deprecated ``make_space_component``. The map, counters and time-series are ordinary
-``st.markdown`` blocks built from the same pure string functions that the tests exercise.
-
-Look and cost of one frame (the pixel-art painting itself is in ``terrain.py``):
-  * the park terrain is a PNG painted once per park. It is installed as a CSS background on the map
-    element OUTSIDE the auto-refreshing fragment, so it is sent once per park, not once per frame;
-  * each frame sends only a small transparent PNG (animals, overlays) plus an SVG marker layer;
-  * every panel has a fixed maximum height and a fluid width, so nothing is clipped on a wide or a
-    narrow window; the page itself scrolls when the viewport is short.
 """
 from __future__ import annotations
 
@@ -43,16 +32,34 @@ from wildlife.viz.terrain import PALETTE, OverlayFlags
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CALIBRATED_JSON = REPO_ROOT / "experiments" / "calibrated_params.json"
 
+APP_TITLE = "Wildlife Conservation using MESA Agents"
 LIVE_INTERVAL_S = 0.15         # Streamlit fragment timer: about 6.7 frames/s while playing
 MAP_PX = terrain.SCALE * 40    # 1:1 standard size (360 px); Large = 2 * MAP_PX (720 px)
 MAP_SIZES = {"Standard (360 px)": MAP_PX, "Large (720 px)": MAP_PX * 2}
 CELL_MAX_PX = 430              # maximum height of the counters / series cards: nothing grows past a 720 px window
 
+POLICY_NAMES = {
+    "ran": "Random Patrol (ran)",
+    "fix": "Fixed Perimeter Route (fix)",
+    "hot": "Hotspot Greedy (hot)",
+    "ada": "Adaptive Softmax (ada)",
+}
+
+SCENARIO_PRESETS = {
+    "Calibrated Baseline": None,
+    "Poaching Surge": {"p_arrival": 0.12, "max_poachers": 8, "n_teams": 2},
+    "Memoryless Poachers": {"learning": False, "policy": "hot"},
+    "Scarce Patrols": {"n_teams": 1, "p_detect": 0.35},
+}
+
+
+def policy_label(code: str) -> str:
+    return POLICY_NAMES.get(str(code), str(code))
+
+
 # ------------------------------------------------------------------------------------ colours / legend
 COLOURS = dict(symbols.SVG_COLOURS)
 
-# Grouped legend entries: (group_title, ((kind_type, kind_key, label, overlay_key_or_None), ...))
-# Every swatch is rendered from the same sprite/SVG definitions as the map via wildlife.viz.symbols.
 LEGEND_GROUPS = (
     ("Habitat", (
         ("raster", "forest", "forest: high habitat quality", None),
@@ -110,10 +117,11 @@ def _f(v: float) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
-def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
+def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags,
+                  trails: dict[int, list[tuple[int, int]]] | None = None,
+                  extra_svg: str = "") -> str:
     """Markers and lines in cell units: viewBox is (0, 0, W, H), park cell (x, y) is centred on
-    (x + 0.5, H - y - 0.5), so the lower-left origin of the park is the lower-left of the picture.
-    Every marker uses shared definitions in ``symbols.py`` with a dark outer ring and cream inner halo."""
+    (x + 0.5, H - y - 0.5), so the lower-left origin of the park is the lower-left of the picture."""
     W, H = snap.width, snap.height
 
     def px(x):
@@ -123,7 +131,9 @@ def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
         return H - y - 0.5
 
     out: list[str] = []
-    sx, sy = snap.station                                           # hover targets over the painted station and gates
+    if extra_svg:
+        out.append(extra_svg)
+    sx, sy = snap.station
     out.append(f'<rect x="{_f(px(sx) - 1.1)}" y="{_f(py(sy) - 0.9)}" width="2.2" height="1.8" fill="transparent">'
                f'<title>ranger station ({sx}, {sy})</title></rect>')
     for (ex, ey) in snap.entry_points:
@@ -135,9 +145,18 @@ def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
                 x0 + 0.5, H - y1 - 0.5, x1 - x0, y1 - y0,
                 title="detection region (d∞ ≤ r_detect)",
             ))
+    if trails:
+        for tidx, path in sorted(trails.items()):
+            if len(path) >= 2:
+                pts = " ".join(f"{_f(px(tx))},{_f(py(ty))}" for tx, ty in path)
+                out.append(
+                    f'<polyline points="{pts}" fill="none" stroke="{COLOURS["team"]}" stroke-width="0.28" '
+                    f'stroke-opacity="0.72" stroke-dasharray="0.55 0.35" stroke-linecap="round" '
+                    f'stroke-linejoin="round"><title>team {tidx} recent path</title></polyline>'
+                )
     for (ex, ey) in snap.evidence:
         out.append(symbols.evidence_svg_elements(px(ex), py(ey), title=f"evidence ({ex}, {ey})"))
-    for t in snap.teams:                                             # target lines under the markers
+    for t in snap.teams:
         if t.target is not None and (t.target[0], t.target[1]) != (t.x, t.y):
             out.append(symbols.target_svg_elements(
                 px(t.x), py(t.y), px(t.target[0]), py(t.target[1]),
@@ -160,38 +179,33 @@ def map_svg_layer(snap: state.Snapshot, flags: OverlayFlags) -> str:
 
 @lru_cache(maxsize=8)
 def _terrain_html(uri: str) -> str:
-    """The static painted terrain as an ``<img>``. Kept for callers that want a single element; the app
-    itself uses :func:`terrain_style`, which sends the same PNG once as a CSS background."""
     return (f'<img alt="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
             f'image-rendering:pixelated;display:block"/>')
 
 
 def terrain_class(uri: str) -> str:
-    """A stable CSS class name for one painted park (same park -> same class)."""
     return "wlf-t-" + hashlib.blake2b(uri.encode("ascii"), digest_size=6).hexdigest()
 
 
 def terrain_style(uri: str, cls: str | None = None) -> str:
-    """CSS that installs the static terrain as the map background. Emitted OUTSIDE the auto-refreshing
-    fragment, so the ~40 KB data URI crosses the websocket once per park instead of once per frame."""
     cls = cls or terrain_class(uri)
     return (f"<style>.{cls}{{background-image:url('{uri}');background-size:100% 100%;"
             f"background-repeat:no-repeat;image-rendering:pixelated}}</style>")
 
 
-def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags) -> str:
-    """Per-frame layer: transparent PNG (animals + enabled overlays) and the SVG markers."""
+def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags,
+                        trails: dict[int, list[tuple[int, int]]] | None = None,
+                        extra_svg: str = "") -> str:
     uri = terrain.dynamic_uri(snap.layers, flags)
     return (f'<img alt="park map" title="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
-            f'image-rendering:pixelated;display:block"/>' + map_svg_layer(snap, flags))
+            f'image-rendering:pixelated;display:block"/>'
+            + map_svg_layer(snap, flags, trails=trails, extra_svg=extra_svg))
 
 
 def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int = MAP_PX,
-             terrain_cls: str | None = None) -> str:
-    """One complete map block: header, static terrain (CSS background) and the per-frame layer.
-
-    ``terrain_cls`` must match the class emitted by :func:`terrain_style` outside the fragment. When it
-    is omitted the class is derived from the terrain URI, so a standalone caller still works."""
+             terrain_cls: str | None = None,
+             trails: dict[int, list[tuple[int, int]]] | None = None,
+             extra_svg: str = "") -> str:
     p = model.params
     uri = terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0))
     cls = terrain_cls or terrain_class(uri)
@@ -199,7 +213,7 @@ def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int 
     return (f'<div class="wlf-mapcard" title="" style="width:{size_px}px;max-width:100%">'
             f'{header}'
             f'<div class="wlf-map {cls}" title="" style="width:{size_px}px;height:{size_px}px;max-width:100%;aspect-ratio:1/1">'
-            f'{render_dynamic_html(state.snapshot(model), flags)}</div></div>')
+            f'{render_dynamic_html(state.snapshot(model), flags, trails=trails, extra_svg=extra_svg)}</div></div>')
 
 
 # ------------------------------------------------------------------------------------ legend / counters
@@ -208,7 +222,6 @@ def _legend_swatch_html(kind_type: str, kind_key: str) -> str:
         uri = symbols.swatch_data_uri(kind_key, scale=2)
         rgba = symbols.swatch_rgba(kind_key)
         h, w = rgba.shape[:2]
-        # Keep display at crisp integer 2x up to 18px box (contain pixelated)
         return (f'<span class="wlf-swbox">'
                 f'<img alt="{kind_key}" title="" src="{uri}" width="{w * 2}" height="{h * 2}" '
                 f'style="max-width:20px;max-height:18px;width:auto;height:auto;image-rendering:pixelated;display:block"/>'
@@ -217,7 +230,6 @@ def _legend_swatch_html(kind_type: str, kind_key: str) -> str:
 
 
 def legend_html(flags: OverlayFlags | None = None, compact: bool = False) -> str:
-    """Grouped legend whose swatches come directly from ``wildlife.viz.symbols`` at 2x pixelated scale."""
     groups_html = []
     for heading, items in LEGEND_GROUPS:
         item_bits = []
@@ -236,7 +248,6 @@ def legend_html(flags: OverlayFlags | None = None, compact: bool = False) -> str
 
 
 def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> str:
-    """A compact 'at a glance' strip under the KPI tiles: poacher modes, coverage, and kill activity."""
     animals = snap.layers["animals"]
     occupied = int((animals > 0).sum())
     visited = int((snap.layers["visits"] > 0).sum())
@@ -248,10 +259,10 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
 
     if hist is not None and len(hist):
         nz = np.nonzero(hist.kills_t > 0)[0]
-        last_kill = f"last kill: tick {int(hist.ticks[nz[-1]])}" if len(nz) else "last kill: none yet"
+        last_kill = f"tick {int(hist.ticks[nz[-1]])}" if len(nz) else "none yet"
         recent_50 = int(hist.kills_t[-50:].sum())
     else:
-        last_kill = "last kill: none yet"
+        last_kill = "none yet"
         recent_50 = 0
 
     def mini(label, value, sub, style=""):
@@ -261,13 +272,13 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
 
     return (
         '<div class="wlf-activity">'
-        f'<div class="wlf-act-head"><span>At a glance</span><span class="wlf-sub">{mode_bits}</span></div>'
+        f'<div class="wlf-act-head"><span>Spatial Coverage &amp; Poacher States</span><span class="wlf-sub">{mode_bits}</span></div>'
         '<div class="wlf-minis">'
         + mini("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park")
         + mini("team coverage", visited, "cells visited")
         + mini("evidence", len(snap.evidence), "items on the map")
-        + mini("kills", last_kill, f"{recent_50} kills in the last 50 ticks",
-               style=f"color:{COLOURS['kill']};font-size:12.5px")
+        + mini("last kill", last_kill, f"{recent_50} kills in last 50 ticks",
+               style=f"color:{COLOURS['kill']};font-size:13px")
         + '</div></div>'
     )
 
@@ -277,30 +288,32 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
                          hist: state.History | None = None) -> str:
     done = c.tick >= c.horizon
     phase_col = "#7b7464" if c.phase == state.BURN_IN else "#3f6b3a"
+    phase_title = "Burn-In Phase" if c.phase == state.BURN_IN else "Evaluation Phase"
     pct = 100.0 * min(c.tick, c.horizon) / c.horizon
 
-    def tile(label, value, colour):
+    def tile(label, sym, value, colour):
+        badge = f' <span class="wlf-sym">{sym}</span>' if sym else ""
         return (f'<div class="wlf-kpi" style="border-top-color:{colour}">'
-                f'<div class="wlf-kpi-label">{label}</div><div class="wlf-kpi-value">{value}</div></div>')
+                f'<div class="wlf-kpi-label">{label}{badge}</div><div class="wlf-kpi-value">{value}</div></div>')
 
     tiles = "".join([
-        tile("animals N", c.n_animals, COLOURS["series_N"]),
-        tile("kills P", c.kills, COLOURS["series_P"]),
-        tile("arrests A", c.arrests, COLOURS["series_A"]),
-        tile("active poachers", c.n_poachers, COLOURS["series_poachers"]),
-        tile("detections", c.detections, "#3f7f86"),
+        tile("Animals", "N", c.n_animals, COLOURS["series_N"]),
+        tile("Cumulative Kills", "P", c.kills, COLOURS["series_P"]),
+        tile("Poacher Arrests", "A", c.arrests, COLOURS["series_A"]),
+        tile("Active Poachers", "", c.n_poachers, COLOURS["series_poachers"]),
+        tile("Detections", "", c.detections, "#3f7f86"),
     ])
-    state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon}, press Reset</span>' if done else "")
+    state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon} — press Reset</span>' if done else "")
     return (
         f'<div>'
         f'<div class="wlf-head"><div>'
-        f'<span class="wlf-title">Live counters</span> <span class="wlf-sub">tick {c.tick} · {c.phase}</span>'
+        f'<span class="wlf-title">Simulation Telemetry</span> <span class="wlf-sub">Tick {c.tick} / {c.horizon} · {phase_title}</span>'
         f'</div><span class="wlf-pill" style="background:{phase_col}">{c.phase}</span>{state_note}</div>'
         f'<div class="wlf-progress"><div style="width:{pct:.1f}%;background:{phase_col}"></div></div>'
-        f'<div class="wlf-sub" style="margin:-2px 0 8px">burn-in = ticks 1–{c.burn_in} · evaluation from tick {c.burn_in + 1} to {c.horizon}</div>'
+        f'<div class="wlf-sub" style="margin:-2px 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
         f'<div class="wlf-kpis">{tiles}</div>'
         f'<div class="wlf-chips">'
-        f'<span class="wlf-chip">policy <b>{params.policy}</b></span>'
+        f'<span class="wlf-chip">policy <b>{policy_label(params.policy)}</b></span>'
         f'<span class="wlf-chip">learning <b>{"ON" if params.learning else "OFF"}</b></span>'
         f'<span class="wlf-chip"><b>{params.n_teams}</b> teams</span>'
         f'<span class="wlf-chip">seed <b>{seed}</b></span>'
@@ -309,12 +322,72 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<span class="wlf-chip">max poachers <b>{params.max_poachers}</b></span>'
         f'<span class="wlf-chip">tau <b>{params.tau:g}</b></span></div>'
         + (_activity_html(snap, hist) if snap is not None else "")
-        + '<div class="wlf-read"><div class="wlf-read-title">Reading the run</div><ul>'
-          '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections are what make arrests possible.</li>'
-          '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; the occupancy map shows where teams have been.</li>'
-          '<li>Burn-in is animals only. Teams and poachers enter at tick B+1; hover any marker for detail.</li>'
+        + '<div class="wlf-read"><div class="wlf-read-title">Interpreting the Metrics</div><ul>'
+          '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections enable ranger arrests.</li>'
+          '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; occupancy tracks patrol coverage.</li>'
+          '<li>Burn-in is wildlife-only. Ranger teams and poachers enter at tick B+1.</li>'
           '</ul></div>'
-        + '<div class="wlf-note" style="margin-top:6px">Parameters apply on <b>Reset</b>.</div></div>'
+        + '<div class="wlf-note" style="margin-top:6px">Sidebar parameter edits apply on <b>Reset</b>.</div></div>'
+    )
+
+
+def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, int],
+                          agent_key: str | None = None) -> str:
+    """Compact persistent telemetry readout for a selected cell or active agent."""
+    W, H = snap.width, snap.height
+    cx, cy = min(max(int(cell_xy[0]), 0), W - 1), min(max(int(cell_xy[1]), 0), H - 1)
+    agent_line = ""
+
+    if mode == "Active agent" and agent_key:
+        if agent_key.startswith("team:"):
+            idx = int(agent_key.split(":", 1)[1])
+            match = [t for t in snap.teams if t.index == idx]
+            if match:
+                t = match[0]
+                cx, cy = t.x, t.y
+                tgt = f"({t.target[0]}, {t.target[1]})" if t.target is not None else "selecting..."
+                agent_line = (
+                    f'<div class="wlf-insp-agent"><b>Ranger Team {t.index}</b> · '
+                    f'Cell <code>({t.x}, {t.y})</code> · Target <code>{tgt}</code></div>'
+                )
+        elif agent_key.startswith("poacher:"):
+            uid = int(agent_key.split(":", 1)[1])
+            match = [p for p in snap.poachers if p.uid == uid]
+            if match:
+                pm = match[0]
+                cx, cy = pm.x, pm.y
+                col = COLOURS.get(pm.mode, "#2c2a21")
+                agent_line = (
+                    f'<div class="wlf-insp-agent"><b>Poacher #{pm.uid}</b> · '
+                    f'State <b style="color:{col}">{pm.mode}</b> · '
+                    f'Trip kills <b>{pm.kills}</b> · Cell <code>({pm.x}, {pm.y})</code></div>'
+                )
+
+    hab = float(snap.layers["habitat"][cx, cy])
+    land = "Forest (high)" if hab >= 0.65 else ("Meadow (medium)" if hab >= 0.35 else "Open field (low)")
+    n_ani = int(snap.layers["animals"][cx, cy])
+    r_val = float(snap.layers["risk"][cx, cy])
+    t_val = float(snap.layers["threat"][cx, cy])
+    v_val = int(snap.layers["visits"][cx, cy])
+    k_val = int(snap.layers["kills"][cx, cy])
+
+    def box(lbl, val, sub):
+        return (f'<div class="wlf-mini"><div class="wlf-mini-label">{lbl}</div>'
+                f'<div class="wlf-mini-value" style="font-size:14px">{val}</div>'
+                f'<div class="wlf-mini-sub">{sub}</div></div>')
+
+    return (
+        f'<div class="wlf-inspector">'
+        f'<div class="wlf-head" style="margin-bottom:4px"><div>'
+        f'<span class="wlf-title" style="font-size:13.5px">Cell &amp; Agent Inspector</span> '
+        f'<span class="wlf-sub">Cell ({cx}, {cy}) · {land}</span></div></div>'
+        f'{agent_line}'
+        f'<div class="wlf-minis">'
+        + box("Habitat H", f"{hab:.2f}", f"{n_ani} deer in cell")
+        + box("Risk R", f"{r_val:.2f}", "poacher memory")
+        + box("Threat T", f"{t_val:.2f}", "ranger hotspot")
+        + box("Visits / Kills", f"{v_val} / {k_val}", "patrols / kills")
+        + '</div></div>'
     )
 
 
@@ -334,12 +407,6 @@ def _y_max(name: str, hists: list[state.History], p: Params) -> float:
 
 def render_series_html(items: list[tuple[str, state.History, str | None]], p: Params,
                        panel_h: int = 72, gap: int = 8) -> str:
-    """Four stacked small multiples (own y-axis each) sharing one x-axis 0..B+T, burn-in shaded and the
-    boundary marked at tick B+1. FIXED height (about 350 px), fluid width: every panel is an SVG drawn in
-    a 1000 x 100 box and stretched to the available width (``preserveAspectRatio="none"``, strokes keep
-    their pixel width), and all text is HTML placed by percentage, so nothing is clipped or distorted at
-    any window size. ``items`` = [(label, History, colour or None)]; with more than one item (compare
-    mode) the colour identifies the model, otherwise each series has its own colour."""
     B, horizon = p.B, p.n_steps
     bpct = 100.0 * (B + 1) / horizon
     bx = 1000.0 * (B + 1) / horizon
@@ -347,8 +414,8 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     margin = "margin:0 6px 0 42px"
     out = [f'<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px;max-height:{CELL_MAX_PX}px;overflow:hidden">',
            '<div class="wlf-head" style="margin-bottom:4px"><div>'
-           '<span class="wlf-title">Population &amp; enforcement</span> '
-           '<span class="wlf-sub">one panel per series · independent y-axis</span></div></div>',
+           '<span class="wlf-title">Ecological &amp; Enforcement Trajectories</span> '
+           f'<span class="wlf-sub">independent y-axes · burn-in shaded (ticks 1–{B})</span></div></div>',
            f'<div style="position:relative;height:16px;{margin}">'
            f'<span style="position:absolute;right:{100 - bpct:.2f}%;padding-right:4px;opacity:.75;white-space:nowrap">burn-in</span>'
            f'<span style="position:absolute;left:{bpct:.2f}%;padding-left:4px;opacity:.75;white-space:nowrap">evaluation (from tick B+1 = {B + 1})</span></div>']
@@ -400,26 +467,62 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     return "".join(out)
 
 
-# ------------------------------------------------------------------------------------ map header / compass
+# ------------------------------------------------------------------------------------ masthead / map header / compass
+def masthead_html(badge: str, subtitle: str) -> str:
+    return (
+        f'<div class="wlf-hero">'
+        f'<div class="wlf-hero-top">'
+        f'<span class="wlf-hero-badge">{badge}</span>'
+        f'<span class="wlf-hero-meta">Mesa 3.5.4 · 40×40 Spatial Grid · Common Random Numbers</span>'
+        f'</div>'
+        f'<h1 class="wlf-hero-title">{APP_TITLE}</h1>'
+        f'<p class="wlf-hero-sub">{subtitle}</p>'
+        f'</div>'
+    )
+
+
 def _map_header(model) -> str:
     p = model.params
     phase = "burn-in" if model.steps <= p.B else "evaluation"
     return (f'<div class="wlf-head" style="margin:0 0 3px"><div>'
-            f'<span class="wlf-title">Park map</span> '
-            f'<span class="wlf-sub">policy <b>{p.policy}</b> · seed <b>{getattr(model, "seed", 0)}</b> · {phase}</span>'
+            f'<span class="wlf-title">Park Terrain &amp; Live Activity</span> '
+            f'<span class="wlf-sub">40×40 · <b>{policy_label(p.policy)}</b> · seed <b>{getattr(model, "seed", 0)}</b> · {phase}</span>'
             f'</div><span class="wlf-sub" style="margin-left:auto">origin (0,0) lower-left</span></div>')
 
 
-def _compass_html() -> str:
+def _compass_html(show_jump: bool = True) -> str:
+    jump = ('<a href="#map-key" class="wlf-jump-link">↓ Jump to map key</a>' if show_jump else "")
     return (
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px">'
+        '<div style="display:flex;align-items:center;gap:10px">'
         '<div class="wlf-compass">'
-        '<svg viewBox="0 0 44 44" width="44" height="44" aria-label="north is up">'
+        '<svg viewBox="0 0 44 44" width="38" height="38" aria-label="north is up">'
         '<circle cx="22" cy="22" r="20" fill="none" stroke="currentColor" stroke-opacity=".28"/>'
         '<path d="M22 5 L27 24 L22 21 L17 24 Z" fill="currentColor" fill-opacity=".85"/>'
         '<text x="22" y="40" text-anchor="middle" font-size="9" fill="currentColor" font-family="system-ui,sans-serif">N</text>'
         '</svg></div>'
         '<div class="wlf-scale"><span style="width:54px"></span>10 cells</div>'
+        '</div>'
+        f'{jump}'
+        '</div>'
     )
+
+
+def _overlay_ramp_html(flags: OverlayFlags) -> str:
+    active = []
+    if flags.risk:
+        active.append(("Risk R", ["#f8e1e8", "#f19bb5", "#e85a86", PALETTE["risk"]]))
+    if flags.threat:
+        active.append(("Threat T", ["#daf6f9", "#8de6f0", "#45dce9", PALETTE["threat"]]))
+    if flags.visits:
+        active.append(("Occupancy", ["#fbf8e6", "#f9f4cf", "#fcf2bb", PALETTE["visits"]]))
+    if not active:
+        return ""
+    strips = []
+    for name, cols in active:
+        sw = "".join(f'<i style="background:{c}"></i>' for c in cols)
+        strips.append(f'<span class="wlf-ramp"><span>{name}: low</span>{sw}<span>high</span></span>')
+    return f'<div class="wlf-ramps">{"".join(strips)}</div>'
 
 
 # ------------------------------------------------------------------------------------ parameters / factory
@@ -428,9 +531,6 @@ _INT_KEYS, _FLOAT_KEYS = ("n_teams", "max_poachers"), ("p_detect", "p_arrival", 
 
 
 def load_calibrated(path: Path | str = CALIBRATED_JSON) -> tuple[dict, str]:
-    """Overrides from ``experiments/calibrated_params.json`` (via ``experiments.configs.load_base``) plus a
-    note for the UI. Fails soft: any problem (file absent, ``experiments`` not importable, unknown or
-    invalid keys) gives ``({}, <reason>)`` and the app starts from the built-in defaults."""
     path = Path(path)
     if not path.exists():
         return {}, "built-in Params defaults (no experiments/calibrated_params.json)"
@@ -440,13 +540,13 @@ def load_calibrated(path: Path | str = CALIBRATED_JSON) -> tuple[dict, str]:
         except ImportError:
             if not (REPO_ROOT / "experiments" / "configs.py").exists():
                 raise
-            if str(REPO_ROOT) not in sys.path:                    # repo checkout, `experiments` not importable yet
+            if str(REPO_ROOT) not in sys.path:
                 sys.path.append(str(REPO_ROOT))
             from experiments.configs import load_base
         base = dict(load_base(path))
-        build_params(base)                                        # validate: unknown / invalid keys -> except
+        build_params(base)
         return base, f"experiments/calibrated_params.json ({len(base)} overrides)"
-    except Exception as exc:                                      # noqa: BLE001  (fail soft by design)
+    except Exception as exc:                                      # noqa: BLE001
         return {}, f"built-in Params defaults (calibrated_params.json not used: {type(exc).__name__})"
 
 
@@ -454,8 +554,6 @@ BASE_OVERRIDES, SOURCE_NOTE = load_calibrated()
 
 
 def coerce_seed(value, default: int = 0) -> int:
-    """Seed from the free-text input: ints, integral floats and numeric strings; anything else (empty,
-    text, negative, not integral) falls back to ``default``, because SeedSequence needs an int >= 0."""
     try:
         f = float(str(value).strip()) if isinstance(value, str) else float(value)
     except (TypeError, ValueError):
@@ -466,14 +564,11 @@ def coerce_seed(value, default: int = 0) -> int:
 
 
 def default_controls(base: dict | None = None) -> dict:
-    """The initial value of every flat control: Params defaults overlaid by the calibrated overrides."""
     p = build_params(BASE_OVERRIDES if base is None else base)
     return {k: getattr(p, k) for k in CONTROL_KEYS}
 
 
 def make_params(flat: dict, base: dict | None = None) -> Params:
-    """Flat control values (+ calibrated overrides ``base``) -> frozen ``Params``. Controls win over base.
-    Unknown keys in ``flat`` are ignored; ``seed`` is not a Params field and is handled by the model."""
     over = dict(BASE_OVERRIDES if base is None else base)
     for k in CONTROL_KEYS:
         if k in flat and flat[k] is not None:
@@ -483,14 +578,6 @@ def make_params(flat: dict, base: dict | None = None) -> Params:
 
 
 class VizParkModel(ParkModel):
-    """ParkModel with a flat-keyword constructor, which is what the Streamlit controls build.
-
-    The signature has explicit keyword arguments and NO ``**kwargs``: ``seed`` is a named argument and goes
-    to ``ParkModel(seed=...)`` exactly as in the experiments. The only behaviour added is ``running =
-    False`` once tick B+T is reached (the horizon of every experiment), which stops the Play loop and
-    shows the "finished" note. Set ``stop_at_horizon = False`` to let the park run on.
-    """
-
     stop_at_horizon = True
 
     def __init__(self, policy=None, learning=None, n_teams=None, seed=0, p_detect=None, p_arrival=None,
@@ -529,6 +616,22 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .stButton > button[kind="primary"]:hover { background: var(--wlf-green2) !important; }
 .stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label { font-size: 12px !important; }
 .stCheckbox { margin-bottom: -8px; }
+.wlf-sb-brand { background: var(--wlf-card); border: 1px solid var(--wlf-border); border-left: 4px solid var(--wlf-green);
+  border-radius: 10px; padding: 9px 11px; margin-bottom: 10px; box-shadow: 0 1px 4px rgba(60,45,25,.06); }
+.wlf-sb-eyebrow { font-size: 9px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--wlf-green); }
+.wlf-sb-title { font-family: var(--wlf-serif); font-size: 14.5px; font-weight: 750; line-height: 1.2; color: var(--wlf-ink); margin-top: 2px; }
+.wlf-sb-sub { font-size: 10.5px; color: var(--wlf-muted); margin-top: 2px; }
+.wlf-sb-sec { font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; color: var(--wlf-ink);
+  border-bottom: 1px solid var(--wlf-border); padding-bottom: 3px; margin: 10px 0 6px; }
+.wlf-hero { background: var(--wlf-card); border: 1px solid var(--wlf-border); border-left: 5px solid var(--wlf-green);
+  border-radius: 12px; box-shadow: var(--wlf-shadow); padding: 10px 15px; margin-bottom: 10px; }
+.wlf-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+.wlf-hero-badge { background: var(--wlf-green); color: #fff; font-size: 9.5px; font-weight: 750; letter-spacing: .06em;
+  text-transform: uppercase; padding: 2px 8px; border-radius: 999px; }
+.wlf-hero-meta { font-size: 10.5px; color: var(--wlf-muted); font-weight: 500; }
+.wlf-hero-title { font-family: var(--wlf-serif) !important; font-size: 21px !important; font-weight: 750 !important;
+  line-height: 1.18 !important; color: var(--wlf-ink) !important; margin: 0 !important; padding: 0 !important; }
+.wlf-hero-sub { font-size: 12px; color: var(--wlf-muted); margin-top: 2px; line-height: 1.35; }
 .wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
   border: 1px solid var(--wlf-border); border-radius: 12px; box-shadow: var(--wlf-shadow);
   padding: 12px 14px; height: auto; box-sizing: border-box; overflow: visible; }
@@ -542,7 +645,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
   border-radius: 8px; padding: 6px 8px; min-width: 0; }
 .wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
-  text-overflow: clip; line-height: 1.12; min-height: 21px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
+  text-overflow: clip; line-height: 1.15; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
+.wlf-sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
+  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 3px; border-radius: 3px; }
 .wlf-kpi-value { font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .wlf-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .wlf-chip { font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
@@ -550,6 +655,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-chip b { color: var(--wlf-ink); }
 .wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
 .wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
+.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none;
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 3px 10px; }
+.wlf-jump-link:hover { border-color: var(--wlf-green); }
 .wlf-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }
 .wlf-legend-compact { grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }
 .wlf-leg-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -559,11 +667,10 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-leg { display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }
 .wlf-leg-off { opacity: 0.42; filter: grayscale(0.45); }
 .wlf-swbox { width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }
-.wlf-ov-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
-.wlf-ov-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px;
-  border-radius: 999px; border: 1px solid var(--wlf-border); background: var(--wlf-card2); color: var(--wlf-ink); }
-.wlf-ov-chip.off { opacity: 0.48; }
-.wlf-ov-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #14100a; display: inline-block; flex: 0 0 8px; }
+.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
+.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }
+.wlf-ramp i { width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {
   gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
 }
@@ -591,7 +698,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 }
 .wlf-activity { margin-top: 11px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
 .wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
-  font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wlf-ink); }
+  font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wlf-ink); flex-wrap: wrap; }
 .wlf-mode { display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }
 .wlf-mode i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .wlf-mode b { color: var(--wlf-ink); }
@@ -600,13 +707,16 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-mini-label { font-size: 9.5px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; white-space: normal; line-height: 1.1; min-height: 20px; }
 .wlf-mini-value { font-size: 16px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .wlf-mini-sub { font-size: 9.5px; color: var(--wlf-muted); white-space: normal; line-height: 1.1; }
+.wlf-inspector { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
+.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
+  border-radius: 7px; padding: 4px 8px; margin-bottom: 6px; }
 .wlf-read { margin-top: 10px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
 .wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .02em; margin-bottom: 3px; }
 .wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
 .wlf-read li { font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }
 .wlf-read b { color: var(--wlf-ink); }
 .wlf-rail-title { font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 0 0 2px; color: var(--wlf-ink); }
-.wlf-compass { margin-top: 4px; color: var(--wlf-muted); }
+.wlf-compass { margin-top: 2px; color: var(--wlf-muted); }
 .wlf-scale { font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .wlf-scale span { display: inline-block; height: 2px; background: var(--wlf-muted); position: relative; }
 .wlf-scale span::before, .wlf-scale span::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }
@@ -614,6 +724,10 @@ html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-b
 .wlf-mapcard { display: inline-block; }
 .wlf-map { position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
   box-shadow: 0 0 0 2px #2b2b22, 0 4px 12px rgba(0,0,0,.28); }
+.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }
+.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 8px; padding: 5px 9px; }
+.wlf-delta-lbl { font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
+.wlf-delta-val { font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
 [data-testid="stAppDeployButton"] { display: none !important; }
 @media (max-width: 900px) {
   .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -640,36 +754,77 @@ def _overlay_flags(prefix: str) -> OverlayFlags:
 
 
 def _overlay_controls(prefix: str, columns: int = 5) -> OverlayFlags:
-    """Five real Streamlit checkboxes styled as compact chips with colour dots directly under the map."""
-    st.markdown('<div class="wlf-ov-anchor"></div><div class="wlf-rail-title">Overlays</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wlf-ov-anchor"></div><div class="wlf-rail-title">Spatial Overlays</div>', unsafe_allow_html=True)
     cols = st.columns(max(1, columns), gap="small")
     for i, key in enumerate(OVERLAY_KEYS):
         with cols[i % len(cols)]:
             st.checkbox(OVERLAY_LABELS[key], key=f"{prefix}_ov_{key}")
-    return _overlay_flags(prefix)
+    flags = _overlay_flags(prefix)
+    ramp = _overlay_ramp_html(flags)
+    if ramp:
+        st.markdown(ramp, unsafe_allow_html=True)
+    return flags
+
+
+def _record_trails(prefix: str, model) -> dict[int, list[tuple[int, int]]]:
+    key_id = f"{prefix}_trail_model_id"
+    key_step = f"{prefix}_trail_last_step"
+    key_data = f"{prefix}_trail_data"
+    mid = id(model)
+    step = int(getattr(model, "steps", 0))
+    if st.session_state.get(key_id) != mid or step < int(st.session_state.get(key_step, -1)):
+        st.session_state[key_id] = mid
+        st.session_state[key_step] = -1
+        st.session_state[key_data] = {}
+    data: dict[int, list[tuple[int, int]]] = st.session_state[key_data]
+    if step != st.session_state[key_step]:
+        st.session_state[key_step] = step
+        for tm in state.team_marks(model):
+            pts = data.setdefault(tm.index, [])
+            if not pts or pts[-1] != (tm.x, tm.y):
+                pts.append((tm.x, tm.y))
+                if len(pts) > 18:
+                    del pts[:-18]
+    return data
+
+
+def _jump_to(model, target_tick: int) -> None:
+    target = min(int(target_tick), int(model.params.n_steps))
+    while getattr(model, "running", True) and int(getattr(model, "steps", 0)) < target:
+        model.step()
 
 
 def _playback_controls(prefix: str, model, on_reset):
-    """Play / pause, one tick, reset. Returns the (possibly rebuilt) model.
-
-    Reset rebuilds the model, so the terrain CSS outside the fragment is stale: ask for a full app rerun,
-    which re-emits the static background once for the new park.
-    """
     playing = bool(st.session_state.get(f"{prefix}_playing", False))
-    c1, c2, c3, c4 = st.columns([1.05, 0.8, 0.8, 2.35])
+    steps = int(getattr(model, "steps", 0))
+    burn_in = int(model.params.B)
+    horizon = int(model.params.n_steps)
+    running = bool(getattr(model, "running", True)) and steps < horizon
+
+    c1, c2, c3, c4, c5, c6 = st.columns([1.15, 0.85, 1.25, 0.85, 1.05, 0.85], gap="small")
     if c1.button("❚❚ Pause" if playing else "▶ Play", key=f"{prefix}_play",
                  type="primary" if not playing else "secondary", use_container_width=True):
         st.session_state[f"{prefix}_playing"] = not playing
-    if c2.button("Step", key=f"{prefix}_step", use_container_width=True):
+    if c2.button("Step", key=f"{prefix}_step", disabled=not running, use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
-        if getattr(model, "running", True):
+        if running:
             model.step()
-    if c3.button("Reset", key=f"{prefix}_reset", use_container_width=True):
+    if c3.button("Skip burn-in", key=f"{prefix}_skip_burn", disabled=not running or steps >= burn_in + 1,
+                 use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = False
+        _jump_to(model, burn_in + 1)
+    if c4.button("+100", key=f"{prefix}_jump100", disabled=not running, use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = False
+        _jump_to(model, steps + 100)
+    if c5.button("To finish", key=f"{prefix}_finish", disabled=not running, use_container_width=True):
+        st.session_state[f"{prefix}_playing"] = False
+        _jump_to(model, horizon)
+    if c6.button("Reset", key=f"{prefix}_reset", use_container_width=True):
         st.session_state[f"{prefix}_playing"] = False
         on_reset()
         st.rerun(scope="app")
-    c4.caption(f"tick {getattr(model, 'steps', 0)} · {getattr(model.params, 'policy', '')} · "
-               f"seed {getattr(model, 'seed', 0)} · parameters apply on Reset")
+    st.caption(f"Tick {getattr(model, 'steps', 0)} / {horizon} · {policy_label(getattr(model.params, 'policy', ''))} · "
+               f"seed {getattr(model, 'seed', 0)} · parameter changes apply on Reset")
     return model
 
 
@@ -684,6 +839,15 @@ def _advance(model, prefix: str) -> None:
         model.step()
     if not getattr(model, "running", True):
         st.session_state[f"{prefix}_playing"] = False
+
+
+def _history_csv(hist: state.History, burn_in: int) -> str:
+    lines = ["tick,phase,N,P,A,kills_t,poachers"]
+    for i in range(len(hist)):
+        t = int(hist.ticks[i])
+        ph = state.phase_of(t, burn_in)
+        lines.append(f"{t},{ph},{int(hist.N[i])},{int(hist.P[i])},{int(hist.A[i])},{int(hist.kills_t[i])},{int(hist.poachers[i])}")
+    return "\n".join(lines) + "\n"
 
 
 def _live_config() -> dict:
@@ -703,9 +867,27 @@ def _reset_live() -> None:
     st.session_state.live_model = VizParkModel(**_live_config())
 
 
+def _apply_preset(prefix: str, overrides: dict | None, reset_fn) -> None:
+    d = default_controls()
+    merged = {**d, **(overrides or {})}
+    mapping = {
+        "policy": f"{prefix}_policy" if prefix == "live" else f"{prefix}_policy_b",
+        "learning": f"{prefix}_learning",
+        "n_teams": f"{prefix}_n_teams",
+        "p_detect": f"{prefix}_p_detect",
+        "p_arrival": f"{prefix}_p_arrival",
+        "max_poachers": f"{prefix}_max_poachers",
+        "tau": f"{prefix}_tau",
+    }
+    for k, sk in mapping.items():
+        if sk in st.session_state:
+            st.session_state[sk] = merged[k]
+    st.session_state[f"{prefix}_playing"] = False
+    reset_fn()
+    st.rerun(scope="app")
+
+
 def _apply_query_params() -> None:
-    """Optional deep link: ?policy=hot&seed=3&advance=400 sets the initial run. Only applied once, when the
-    session has no model yet; later sidebar edits and Reset behave normally."""
     qp = st.query_params
 
     def text(key):
@@ -754,7 +936,9 @@ def _init_live() -> None:
         "live_policy": d["policy"], "live_learning": d["learning"], "live_n_teams": d["n_teams"],
         "live_seed": 0, "live_p_detect": d["p_detect"], "live_p_arrival": d["p_arrival"],
         "live_max_poachers": d["max_poachers"], "live_tau": d["tau"], "live_ticks": 1,
-        "live_map_size": "Standard (360 px)",
+        "live_map_size": "Standard (360 px)", "live_show_trails": False,
+        "live_insp_mode": "Cell coordinates", "live_insp_preset": "Ranger Station",
+        "live_insp_x": 20, "live_insp_y": 20, "live_insp_agent": "",
     }
     for key, value in defaults.items():
         _default_state(key, value)
@@ -768,18 +952,36 @@ def _init_live() -> None:
     _overlay_flags("live")
 
 
+def _render_presets(prefix: str, reset_fn) -> None:
+    st.markdown('<div class="wlf-sb-sec">Quick Scenario Presets</div>', unsafe_allow_html=True)
+    names = list(SCENARIO_PRESETS.keys())
+    for row in range(0, len(names), 2):
+        c1, c2 = st.columns(2, gap="small")
+        for col, name in zip((c1, c2), names[row:row + 2]):
+            if col.button(name, key=f"{prefix}_preset_{name}", use_container_width=True):
+                _apply_preset(prefix, SCENARIO_PRESETS[name], reset_fn)
+
+
 def _live_sidebar() -> None:
     d = default_controls()
     with st.sidebar:
-        st.header("Run parameters")
-        st.selectbox("Patrol policy (ran / fix / hot / ada)", list(POLICIES), key="live_policy")
-        st.checkbox(f"Poacher learning ON (lambda = {build_params(BASE_OVERRIDES).lam:g}; OFF = 0)", key="live_learning")
-        st.slider("Ranger teams n_teams", 0, max(6, int(d["n_teams"])), step=1, key="live_n_teams")
-        st.number_input("Seed (integer >= 0)", min_value=0, step=1, key="live_seed")
-        st.slider("Detection probability p_detect", 0.0, 1.0, step=0.05, key="live_p_detect")
-        st.slider("Arrival probability p_arrival", 0.0, 0.2, step=0.005, key="live_p_arrival")
+        _render_presets("live", _reset_live)
+        st.markdown('<div class="wlf-sb-sec">1. Patrol &amp; Learning Strategy</div>', unsafe_allow_html=True)
+        st.selectbox("Patrol policy", list(POLICIES), format_func=policy_label, key="live_policy",
+                     help="ran = uniform random walk, fix = fixed perimeter loop, hot = greedy threat hotspot, ada = softmax adaptive")
+        st.checkbox(f"Poacher learning ON (λ = {build_params(BASE_OVERRIDES).lam:g}; OFF = 0)", key="live_learning",
+                    help="When ON, poachers remember ranger detections via risk surface R(x,y).")
+        st.slider("Adaptive exploration temperature (τ)", 0.25, 4.0, step=0.25, key="live_tau",
+                  help="Controls softmax exploration vs exploitation for Adaptive (ada) patrol teams.")
+
+        st.markdown('<div class="wlf-sb-sec">2. Park &amp; Poacher Dynamics</div>', unsafe_allow_html=True)
+        st.slider("Ranger patrol teams", 0, max(6, int(d["n_teams"])), step=1, key="live_n_teams")
+        st.slider("Ranger detection probability", 0.0, 1.0, step=0.05, key="live_p_detect")
+        st.slider("Poacher arrival rate", 0.0, 0.2, step=0.005, key="live_p_arrival")
         st.slider("Max simultaneous poachers", 1, max(10, int(d["max_poachers"])), step=1, key="live_max_poachers")
-        st.slider("Adaptive softmax temperature tau (ada only)", 0.25, 4.0, step=0.25, key="live_tau")
+
+        st.markdown('<div class="wlf-sb-sec">3. Simulation Seed &amp; Playback</div>', unsafe_allow_html=True)
+        st.number_input("Random seed (integer ≥ 0)", min_value=0, step=1, key="live_seed")
         st.slider("Ticks per frame", 1, 25, step=1, key="live_ticks")
         if st.button("Apply & reset run", use_container_width=True):
             _reset_live()
@@ -787,35 +989,84 @@ def _live_sidebar() -> None:
         st.caption(SOURCE_NOTE)
 
 
+def _inspector_block(snap: state.Snapshot) -> None:
+    ic1, ic2 = st.columns([1.0, 1.35], gap="small")
+    with ic1:
+        insp_mode = st.radio("Inspect", ("Cell coordinates", "Active agent"), key="live_insp_mode", horizontal=True)
+    cell_xy = (int(st.session_state.get("live_insp_x", snap.station[0])),
+               int(st.session_state.get("live_insp_y", snap.station[1])))
+    agent_key = None
+
+    with ic2:
+        if insp_mode == "Cell coordinates":
+            preset = st.selectbox("Quick target", ("Ranger Station", "Peak Risk Cell", "Peak Threat Cell", "Custom (x, y)"),
+                                  key="live_insp_preset", label_visibility="collapsed")
+            if preset == "Ranger Station":
+                cell_xy = snap.station
+            elif preset == "Peak Risk Cell":
+                idx = int(np.argmax(snap.layers["risk"]))
+                cell_xy = (idx // snap.height, idx % snap.height)
+            elif preset == "Peak Threat Cell":
+                idx = int(np.argmax(snap.layers["threat"]))
+                cell_xy = (idx // snap.height, idx % snap.height)
+        else:
+            options = [f"team:{t.index}" for t in snap.teams] + [f"poacher:{p.uid}" for p in snap.poachers]
+            labels = {f"team:{t.index}": f"Ranger Team {t.index} at ({t.x}, {t.y})" for t in snap.teams}
+            labels.update({f"poacher:{p.uid}": f"Poacher #{p.uid} · {p.mode} at ({p.x}, {p.y})" for p in snap.poachers})
+            if options:
+                if st.session_state.get("live_insp_agent") not in options:
+                    st.session_state["live_insp_agent"] = options[0]
+                agent_key = st.selectbox("Agent", options, format_func=lambda k: labels.get(k, k),
+                                         key="live_insp_agent", label_visibility="collapsed")
+            else:
+                st.caption("No active teams or poachers during burn-in.")
+
+    if insp_mode == "Cell coordinates" and st.session_state.get("live_insp_preset") == "Custom (x, y)":
+        cx_col, cy_col = st.columns(2, gap="small")
+        with cx_col:
+            cx = st.number_input("Cell X (0–39)", min_value=0, max_value=snap.width - 1, step=1, key="live_insp_x")
+        with cy_col:
+            cy = st.number_input("Cell Y (0–39)", min_value=0, max_value=snap.height - 1, step=1, key="live_insp_y")
+        cell_xy = (int(cx), int(cy))
+
+    st.markdown(render_inspector_html(snap, insp_mode, cell_xy, agent_key), unsafe_allow_html=True)
+
+
 @st.fragment(run_every=LIVE_INTERVAL_S)
 def _live_fragment() -> None:
     model = st.session_state.live_model
     model = _playback_controls("live", model, _reset_live)
     _advance(model, "live")
-    st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
+    trails = _record_trails("live", model)
+
+    bar1, bar2 = st.columns([1.3, 1.0], gap="small")
+    with bar1:
+        st.radio("Map size", list(MAP_SIZES.keys()), key="live_map_size", horizontal=True)
+    with bar2:
+        st.checkbox("Show ranger patrol trails", key="live_show_trails")
+
     size_px = MAP_SIZES.get(st.session_state.get("live_map_size", "Standard (360 px)"), MAP_PX)
+    active_trails = trails if st.session_state.get("live_show_trails", False) else None
     flags = _overlay_flags("live")
     snap = state.snapshot(model)
     hist = state.history(model)
 
     def render_map_block():
-        st.markdown(map_html(model, flags, size_px=size_px), unsafe_allow_html=True)
+        st.markdown(map_html(model, flags, size_px=size_px, trails=active_trails), unsafe_allow_html=True)
         flags_now = _overlay_controls("live", columns=5)
-        st.markdown(_compass_html()
+        st.markdown(_compass_html(show_jump=True)
                     + '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails, stream, bridge, cottages, hedgerows. '
-                      'Hover markers for detail.</div>', unsafe_allow_html=True)
+                      'Hover markers or use the inspector for live coordinates.</div>', unsafe_allow_html=True)
         return flags_now
 
     if size_px >= 720:
-        # Large (720 px): stack full width so map and counters never overflow 1280x720
         flags = render_map_block()
-        with st.expander("Compact legend", expanded=False):
-            st.markdown(legend_html(flags, compact=True), unsafe_allow_html=True)
         st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_counters_html(
             state.counters(model), model.params, model.seed, snap, hist) + '</div>',
             unsafe_allow_html=True)
+        with st.container(border=True):
+            _inspector_block(snap)
     else:
-        # Standard (360 px): two columns side by side
         left, right = st.columns([1.08, 1.22], gap="medium")
         with left:
             flags = render_map_block()
@@ -823,17 +1074,17 @@ def _live_fragment() -> None:
             st.markdown('<div class="wlf-card" title="">' + render_counters_html(
                 state.counters(model), model.params, model.seed, snap, hist) + '</div>',
                 unsafe_allow_html=True)
-            with st.expander("Compact legend", expanded=False):
-                st.markdown(legend_html(flags, compact=True), unsafe_allow_html=True)
+            with st.container(border=True):
+                _inspector_block(snap)
 
     st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
         [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
-    st.markdown('<div class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
-                '<div class="wlf-head"><div><span class="wlf-title">Legend</span> '
-                '<span class="wlf-sub">symbols match the map at 2x scale</span></div></div>'
+    st.markdown('<div id="map-key" class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
+                '<div class="wlf-head"><div><span class="wlf-title">Map Key &amp; Symbology</span> '
+                '<span class="wlf-sub">2× pixel-art terrain sprites &amp; WCAG-verified markers</span></div></div>'
                 + legend_html(flags)
                 + '</div>', unsafe_allow_html=True)
-    with st.expander("About this run", expanded=False):
+    with st.expander("Model Mechanics & Calibrated Defaults", expanded=False):
         st.markdown(
             f'<div class="wlf-note" title="">'
             f'<b>Defaults:</b> {SOURCE_NOTE}. Forest, meadow and open fields are the habitat grid; '
@@ -843,24 +1094,48 @@ def _live_fragment() -> None:
             f'per second.</div>',
             unsafe_allow_html=True,
         )
+        if len(hist):
+            st.download_button(
+                "Download run history (CSV)",
+                data=_history_csv(hist, model.params.B),
+                file_name=f"wildlife_abm_{model.params.policy}_seed{model.seed}.csv",
+                mime="text/csv",
+                key="live_download_csv",
+            )
 
 
 def _live_page() -> None:
     _init_live()
     _live_sidebar()
+    st.markdown(
+        masthead_html(
+            "Live Simulation",
+            "Spatial agent-based model of wildlife habitat, poaching pressure, and ranger deterrence",
+        ),
+        unsafe_allow_html=True,
+    )
     model = st.session_state.live_model
     uri = terrain.terrain_uri(model.habitat, model.params.station, model.params.entry_points, model.seed)
-    st.markdown(terrain_style(uri), unsafe_allow_html=True)      # once per park, outside the fragment
+    st.markdown(terrain_style(uri), unsafe_allow_html=True)
     _live_fragment()
 
 
 # ------------------------------------------------------------------------------------ the page
 def main() -> None:
-    st.set_page_config(page_title="Poachers vs ranger patrols", page_icon="🦌", layout="wide",
+    st.set_page_config(page_title=APP_TITLE, page_icon="🦌", layout="wide",
                        initial_sidebar_state="expanded")
     _inject_css()
+    with st.sidebar:
+        st.markdown(
+            f'<div class="wlf-sb-brand">'
+            f'<div class="wlf-sb-eyebrow">Mesa 3.5.4 · Spatial ABM</div>'
+            f'<div class="wlf-sb-title">{APP_TITLE}</div>'
+            f'<div class="wlf-sb-sub">Poacher–Ranger Patrol &amp; Deterrence Lab</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
     default_page = 1 if str(st.query_params.get("page", "")).lower() in ("compare", "1") else 0
-    page = st.sidebar.radio("View", ("Live", "Compare"), key="view_page", horizontal=True, index=default_page)
+    page = st.sidebar.radio("Simulation Mode", ("Live", "Compare"), key="view_page", horizontal=True, index=default_page)
     if page == "Compare":
         from wildlife.viz import compare
         compare.render_page()
