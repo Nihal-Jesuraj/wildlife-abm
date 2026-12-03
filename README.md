@@ -237,9 +237,9 @@ Please confirm or change these; none affects the structure of the plan.
 - Live visualisation: 35 state-layer and terrain tests (no Streamlit) and 29 Streamlit tests (the pure HTML
   renderers plus headless `AppTest` runs of the real app, Live and Compare) pass; the app was also driven in
   headless Chromium (Play, Pause, Step, Reset, deep-linked policy and seed, both pages) with no browser or
-  server errors. The terrain tests assert the 32-colour palette, forest 30-45 %, cliffs 8-15 %, fields
+  server errors. The terrain tests assert the <= 40-colour (38-colour) palette, forest 30-45 %, cliffs 8-15 %, fields
   <= 30 %, `corr(forest, habitat) > 0.5`, parcel-area CV >= 0.5, straight forest edges under 1.5 cells, the
-  6 x 5 deer and the banded overlays. The 48 core tests are unchanged and pass without the `viz` extra.
+  7 x 5 deer and the banded overlays. The 48 core tests are unchanged and pass without the `viz` extra.
 
 ## Not included
 
