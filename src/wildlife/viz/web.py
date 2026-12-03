@@ -436,7 +436,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
     panels: list[str] = []
     for name in state.SERIES:
         ymax = _y_max(name, hists, p)
-        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="currentColor" opacity=".07"/>',
+        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="rgba(44,42,33,0.08)"/>',
                f'<line x1="{bx:.1f}" y1="0" x2="{bx:.1f}" y2="100" stroke="currentColor" stroke-opacity=".65" '
                f'stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>']
         for frac in (0.25, 0.5, 0.75):
@@ -749,7 +749,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
 .wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
 [data-testid="stAppDeployButton"] {{ display: none !important; }}
-[data-stale="true"], [data-stale="true"] * {{ opacity: 1 !important; transition: none !important; }}
+[data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
 @media (max-width: 900px) {{
   .wlf-kpis {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
   .wlf-legend {{ grid-template-columns: 1fr; }}
