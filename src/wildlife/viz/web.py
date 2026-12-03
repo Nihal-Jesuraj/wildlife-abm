@@ -221,7 +221,7 @@ def map_html(model, flags: OverlayFlags, title: str | None = None, size_px: int 
     uri = terrain.terrain_uri(model.habitat, p.station, p.entry_points, getattr(model, "seed", 0))
     cls = terrain_cls or terrain_class(uri)
     header = title or _map_header(model)
-    dim = f"min({size_px}px, 100%, calc(100vh - 132px))" if size_px >= 720 else f"min({size_px}px, 100%)"
+    dim = f"min({size_px}px, 100%, calc(100vh - 220px))" if size_px >= 720 else f"min({size_px}px, 100%)"
     return (f'<div class="wlf-mapcard" title="" style="width:{dim};max-width:100%">'
             f'{header}'
             f'<div class="wlf-map {cls}" title="" style="width:100%;aspect-ratio:1/1">'
@@ -279,8 +279,8 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
 
     def stat(label, value, sub, accent, val_style=""):
         v_css = f' style="{val_style}"' if val_style else ""
-        return (f'<div class="wlf-stat-col" style="border-left-color:{accent}">'
-                f'<div class="wlf-stat-label">{label}</div>'
+        return (f'<div class="wlf-stat-col">'
+                f'<div class="wlf-stat-label"><i class="wlf-dot" style="background:{accent}"></i>{label}</div>'
                 f'<div class="wlf-stat-value"{v_css}>{value}</div>'
                 f'<div class="wlf-stat-sub">{sub}</div></div>')
 
@@ -326,7 +326,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<span class="wlf-title">Simulation Telemetry</span> <span class="wlf-sub">Tick {c.tick} / {c.horizon} · {phase_title}</span>'
         f'</div><span class="wlf-pill" style="background:{phase_col}">{c.phase}</span>{state_note}</div>'
         f'<div class="wlf-progress"><div style="width:{pct:.1f}%;background:{phase_col}"></div></div>'
-        f'<div class="wlf-sub" style="margin:0 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
+        f'<div class="wlf-sub" style="margin:0 0 6px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
         f'<div class="wlf-kpis">{tiles}</div>'
         f'<div class="wlf-tags">'
         f'<span class="wlf-tag wlf-tag-forest">policy <b>{policy_label(params.policy)}</b></span>'
@@ -338,12 +338,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<span class="wlf-tag">max poachers <b>{params.max_poachers}</b></span>'
         f'<span class="wlf-tag">tau <b>{params.tau:g}</b></span></div>'
         + (_activity_html(snap, hist) if snap is not None else "")
-        + '<div class="wlf-read"><div class="wlf-read-title">Interpreting the Metrics</div><ul>'
-          '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections enable ranger arrests.</li>'
-          '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; occupancy tracks patrol coverage.</li>'
-          '<li>Burn-in is wildlife-only. Ranger teams and poachers enter at tick B+1.</li>'
-          '</ul></div>'
-        + '<div class="wlf-note" style="margin-top:5px">Sidebar parameter edits apply on <b>Reset</b>.</div></div>'
+        + '<div class="wlf-note" style="margin-top:8px"><b>N</b> animals · <b>P</b> kills · <b>A</b> arrests · <b>R/T</b> risk &amp; threat. Sidebar edits apply on <b>Reset</b>.</div></div>'
     )
 
 
@@ -363,8 +358,8 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
                 cx, cy = t.x, t.y
                 tgt = f"({t.target[0]}, {t.target[1]})" if t.target is not None else "selecting..."
                 agent_line = (
-                    f'<div class="wlf-insp-agent" style="border-left-color:{COLOURS["team"]}"><b>Ranger Team {t.index}</b> · '
-                    f'Cell <code>({t.x}, {t.y})</code> · Target <code>{tgt}</code></div>'
+                    f'<div class="wlf-insp-agent"><i class="wlf-dot" style="background:{COLOURS["team"]}"></i>'
+                    f'<b>Ranger Team {t.index}</b> · Cell <code>({t.x}, {t.y})</code> · Target <code>{tgt}</code></div>'
                 )
         elif agent_key.startswith("poacher:"):
             uid = int(agent_key.split(":", 1)[1])
@@ -374,8 +369,8 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
                 cx, cy = pm.x, pm.y
                 col = COLOURS.get(pm.mode, "#2c2a21")
                 agent_line = (
-                    f'<div class="wlf-insp-agent" style="border-left-color:{col}"><b>Poacher #{pm.uid}</b> · '
-                    f'State <b style="color:{col}">{pm.mode}</b> · '
+                    f'<div class="wlf-insp-agent"><i class="wlf-dot" style="background:{col}"></i>'
+                    f'<b>Poacher #{pm.uid}</b> · State <b style="color:{col}">{pm.mode}</b> · '
                     f'Trip kills <b>{pm.kills}</b> · Cell <code>({pm.x}, {pm.y})</code></div>'
                 )
 
@@ -388,15 +383,15 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
     k_val = int(snap.layers["kills"][cx, cy])
 
     def box(lbl, val, sub, accent):
-        return (f'<div class="wlf-stat-col" style="border-left-color:{accent}">'
-                f'<div class="wlf-stat-label">{lbl}</div>'
+        return (f'<div class="wlf-stat-col">'
+                f'<div class="wlf-stat-label"><i class="wlf-dot" style="background:{accent}"></i>{lbl}</div>'
                 f'<div class="wlf-stat-value" style="font-size:15px">{val}</div>'
                 f'<div class="wlf-stat-sub">{sub}</div></div>')
 
     return (
         f'<div class="wlf-inspector">'
         f'<div class="wlf-head" style="margin-bottom:5px"><div>'
-        f'<span class="wlf-title" style="font-size:14px">Cell &amp; Agent Inspector</span> '
+        f'<span class="wlf-title" style="font-size:14.5px">Cell &amp; Agent Inspector</span> '
         f'<span class="wlf-sub">Cell ({cx}, {cy}) · {land}</span></div></div>'
         f'{agent_line}'
         f'<div class="wlf-stat-row">'
@@ -423,26 +418,30 @@ def _y_max(name: str, hists: list[state.History], p: Params) -> float:
 
 
 def render_series_html(items: list[tuple[str, state.History, str | None]], p: Params,
-                       panel_h: int = 72, gap: int = 8) -> str:
+                       panel_h: int = 72, gap: int = 8, cols: int = 1) -> str:
     B, horizon = p.B, p.n_steps
     bpct = 100.0 * (B + 1) / horizon
     bx = 1000.0 * (B + 1) / horizon
     hists = [h for _, h, _ in items]
-    margin = "margin:0 6px 0 42px"
-    out = [f'<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px;max-height:{CELL_MAX_PX}px;overflow:hidden">',
+    sub_txt = (f"burn-in 1–{B} · eval B+1 = {B + 1}" if cols > 1
+               else f"independent y-axes · shaded: burn-in (1–{B}) · dashed: evaluation starts (B+1 = {B + 1})")
+    out = ['<div style="font:11px/1.2 system-ui,sans-serif;padding:0 2px">',
            '<div class="wlf-head" style="margin-bottom:4px"><div>'
            '<span class="wlf-title">Ecological &amp; Enforcement Trajectories</span> '
-           f'<span class="wlf-sub">independent y-axes · shaded: burn-in (1–{B}) · dashed: evaluation starts (B+1 = {B + 1})</span></div></div>',
-           f'<div style="position:relative;height:15px;{margin}">'
-           f'<span style="position:absolute;left:{min(bpct, 72.0):.2f}%;padding-left:4px;opacity:.8;white-space:nowrap">▾ tick {B + 1} (evaluation)</span></div>']
+           f'<span class="wlf-sub">{sub_txt}</span></div></div>']
+    if cols <= 1:
+        out.append(f'<div style="position:relative;height:14px;margin:0 6px 2px 42px">'
+                   f'<span style="position:absolute;left:{min(bpct, 72.0):.2f}%;padding-left:4px;opacity:.8;white-space:nowrap">▾ tick {B + 1} (evaluation)</span></div>')
+
+    panels: list[str] = []
     for name in state.SERIES:
         ymax = _y_max(name, hists, p)
-        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="currentColor" opacity=".08"/>',
-               f'<line x1="{bx:.1f}" y1="0" x2="{bx:.1f}" y2="100" stroke="currentColor" stroke-opacity=".8" '
+        svg = [f'<rect x="0" y="0" width="{bx:.1f}" height="100" fill="currentColor" opacity=".07"/>',
+               f'<line x1="{bx:.1f}" y1="0" x2="{bx:.1f}" y2="100" stroke="currentColor" stroke-opacity=".65" '
                f'stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>']
         for frac in (0.25, 0.5, 0.75):
             y = 100.0 * (1.0 - frac)
-            svg.append(f'<line x1="0" y1="{y:.1f}" x2="1000" y2="{y:.1f}" stroke="currentColor" stroke-opacity=".08" '
+            svg.append(f'<line x1="0" y1="{y:.1f}" x2="1000" y2="{y:.1f}" stroke="currentColor" stroke-opacity=".07" '
                        f'stroke-width="0.7" vector-effect="non-scaling-stroke"/>')
         labels = []
         for label, h, colour in items:
@@ -451,7 +450,7 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
                 xs, ys = state.downsample(h.ticks, h.series(name))
                 pts = " ".join(f"{1000.0 * float(a) / horizon:.1f},{100.0 * (1.0 - float(b) / ymax):.1f}" for a, b in zip(xs, ys))
                 last_x = 1000.0 * float(xs[-1]) / horizon
-                svg.append(f'<polygon points="0,100 {pts} {last_x:.1f},100" fill="{col}" fill-opacity=".10"/>')
+                svg.append(f'<polygon points="0,100 {pts} {last_x:.1f},100" fill="{col}" fill-opacity=".12"/>')
                 svg.append(f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.9" '
                            f'stroke-linejoin="round" vector-effect="non-scaling-stroke"/>')
                 labels.append((label, int(h.series(name)[-1]), col))
@@ -462,24 +461,33 @@ def render_series_html(items: list[tuple[str, state.History, str | None]], p: Pa
             head = SERIES_TITLES[name]
             right = ('<span style="position:absolute;right:6px;top:2px;font-weight:600">'
                      + "&#160;&#160;".join(f'<span style="color:{c}">{lb}: {v}</span>' for lb, v, c in reversed(labels)) + "</span>")
-        out.append(
-            f'<div style="display:flex;gap:4px;height:{panel_h}px;margin:0 6px {gap}px 0">'
-            f'<div style="position:relative;width:38px;flex:0 0 38px;font-size:10px;color:var(--wlf-muted)">'
+        axis_w = 32 if cols > 1 else 38
+        panels.append(
+            f'<div style="display:flex;gap:4px;height:{panel_h}px;min-width:0">'
+            f'<div style="position:relative;width:{axis_w}px;flex:0 0 {axis_w}px;font-size:9.5px;color:var(--wlf-muted)">'
             f'<span style="position:absolute;right:2px;top:-1px">{int(ymax)}</span>'
             f'<span style="position:absolute;right:2px;bottom:-2px">0</span></div>'
-            f'<div style="position:relative;flex:1;border:1px solid var(--wlf-border);'
-            f'border-radius:6px;overflow:hidden;background:var(--wlf-card2)">'
+            f'<div class="wlf-chart-track" style="position:relative;flex:1">'
             f'<svg viewBox="0 0 1000 100" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" '
             f'style="position:absolute;inset:0;width:100%;height:100%">{"".join(svg)}</svg>'
             f'<span style="position:absolute;left:calc({bpct:.2f}% + 6px);top:3px;font-weight:650;white-space:nowrap;'
-            f'color:var(--wlf-ink);background:var(--wlf-card2);padding:0 3px;border-radius:3px">{head}</span>'
-            f'<span style="position:absolute;right:4px;top:2px;font-weight:600;background:var(--wlf-card2);'
-            f'padding:0 3px;border-radius:3px">{right}</span>'
-            f'<span style="position:absolute;right:6px;bottom:2px;opacity:.55;font-size:9.5px">{SERIES_UNITS[name]}</span></div></div>')
-    ticks = sorted({0, B + 1, horizon // 3, 2 * horizon // 3, horizon})
-    out.append(f'<div style="position:relative;height:14px;{margin}">'
-               + "".join(f'<span style="position:absolute;left:{100.0 * t / horizon:.2f}%;transform:translateX({"-100%" if t == horizon else "-50%"});opacity:.75">{t}</span>' for t in ticks)
-               + "</div></div>")
+            f'color:var(--wlf-ink);background:var(--wlf-card);padding:0 4px;border-radius:4px">{head}</span>'
+            f'<span style="position:absolute;right:4px;top:2px;font-weight:600;background:var(--wlf-card);'
+            f'padding:0 4px;border-radius:4px">{right}</span>'
+            f'<span style="position:absolute;right:6px;bottom:2px;opacity:.55;font-size:9px">{SERIES_UNITS[name]}</span></div></div>')
+
+    if cols > 1:
+        out.append(f'<div style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:{gap}px 10px;margin-top:4px">'
+                   + "".join(panels) + '</div>')
+        out.append(f'<div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--wlf-muted);margin:4px 2px 0 36px">'
+                   f'<span>0</span><span>tick {B + 1} (eval)</span><span>{horizon}</span></div></div>')
+    else:
+        out.append(f'<div style="display:flex;flex-direction:column;gap:{gap}px;margin-right:6px">'
+                   + "".join(panels) + '</div>')
+        ticks = sorted({0, B + 1, horizon // 3, 2 * horizon // 3, horizon})
+        out.append(f'<div style="position:relative;height:14px;margin:2px 6px 0 42px">'
+                   + "".join(f'<span style="position:absolute;left:{100.0 * t / horizon:.2f}%;transform:translateX({"-100%" if t == horizon else "-50%"});opacity:.75">{t}</span>' for t in ticks)
+                   + "</div></div>")
     return "".join(out)
 
 
@@ -491,7 +499,7 @@ def masthead_html(badge: str = "", subtitle: str = "") -> str:
 def _map_header(model) -> str:
     p = model.params
     phase = "burn-in" if model.steps <= p.B else "evaluation"
-    return (f'<div class="wlf-head" style="margin:0 0 3px"><div>'
+    return (f'<div class="wlf-head" style="margin:0 0 6px"><div>'
             f'<span class="wlf-title">Park Terrain &amp; Live Activity</span> '
             f'<span class="wlf-sub">40×40 · <b>{policy_label(p.policy)}</b> · seed <b>{getattr(model, "seed", 0)}</b> · {phase}</span>'
             f'</div><span class="wlf-sub" style="margin-left:auto">origin (0,0) lower-left</span></div>')
@@ -500,10 +508,10 @@ def _map_header(model) -> str:
 def _compass_html(show_jump: bool = True) -> str:
     jump = ('<a href="#map-key" class="wlf-jump-link">↓ Jump to map key</a>' if show_jump else "")
     return (
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px">'
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px">'
         '<div style="display:flex;align-items:center;gap:10px">'
         '<div class="wlf-compass">'
-        '<svg viewBox="0 0 44 44" width="38" height="38" aria-label="north is up">'
+        '<svg viewBox="0 0 44 44" width="34" height="34" aria-label="north is up">'
         '<circle cx="22" cy="22" r="20" fill="none" stroke="currentColor" stroke-opacity=".28"/>'
         '<path d="M22 5 L27 24 L22 21 L17 24 Z" fill="currentColor" fill-opacity=".85"/>'
         '<text x="22" y="40" text-anchor="middle" font-size="9" fill="currentColor" font-family="system-ui,sans-serif">N</text>'
@@ -602,25 +610,25 @@ class VizParkModel(ParkModel):
 # ------------------------------------------------------------------------------------ CSS
 APP_CSS = f"""
 :root {{
-  --wlf-bg: #f3eee2; --wlf-card: #fffdf7; --wlf-card2: #f8f3e7;
+  --wlf-bg: #f3eee2; --wlf-card: #fffdf7; --wlf-card2: #f5efe1;
   --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
   --wlf-forest: {MAP_THEME["forest"]}; --wlf-meadow: {MAP_THEME["meadow"]};
   --wlf-gold: {MAP_THEME["gold"]}; --wlf-kill: {COLOURS["kill"]}; --wlf-team: {COLOURS["team"]};
-  --wlf-shadow: 0 1px 4px rgba(44,42,33,.06);
+  --wlf-shadow: 0 2px 12px rgba(44,42,33,.045);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }}
 html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }}
 [data-testid="stHeader"] {{ background: transparent !important; }}
-[data-testid="stMainBlockContainer"], .block-container {{ padding-top: 1.1rem !important; padding-bottom: 1.25rem !important; max-width: 100% !important; }}
-[data-testid="stSidebar"] {{ background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }}
+[data-testid="stMainBlockContainer"], .block-container {{ padding-top: 1.0rem !important; padding-bottom: 1.25rem !important; max-width: 100% !important; }}
+[data-testid="stSidebar"] {{ background: var(--wlf-card2) !important; border-right: 1px solid color-mix(in srgb, var(--wlf-border) 75%, transparent) !important; }}
 [data-testid="stSidebar"] * {{ color: var(--wlf-ink); }}
 [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{ font-family: var(--wlf-serif); }}
 [data-testid="stMarkdownContainer"] > p {{ margin: 0; }}
 [data-testid="stMarkdownContainer"] {{ color: var(--wlf-ink); }}
-.stButton > button {{ border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
-  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }}
+.stButton > button {{ border-radius: 9px !important; font-weight: 600 !important;
+  border: 1px solid color-mix(in srgb, var(--wlf-border) 85%, transparent) !important;
+  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; min-height: 38px !important; }}
 .stButton > button:hover {{ border-color: var(--wlf-forest) !important; color: var(--wlf-forest) !important; }}
-.stButton > button {{ min-height: 40px !important; }}
 :where(button, input, [role="radio"], [role="checkbox"], [role="combobox"]):focus-visible {{ outline: 3px solid var(--wlf-gold) !important; outline-offset: 2px !important; }}
 .stButton > button[kind="primary"] {{ background: var(--wlf-forest) !important; color: #fff !important; border-color: var(--wlf-forest) !important; }}
 .stButton > button[kind="primary"]:hover {{ background: var(--wlf-meadow) !important; }}
@@ -633,46 +641,49 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
   color: var(--wlf-ink); margin: 0 0 8px 0; }}
 .wlf-sb-sec {{ font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }}
 .wlf-card {{ background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
-  padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }}
+  border: 1px solid color-mix(in srgb, var(--wlf-border) 68%, transparent); border-radius: 14px; box-shadow: var(--wlf-shadow);
+  padding: 13px 16px; height: auto; box-sizing: border-box; overflow: visible; }}
 .wlf-head {{ display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }}
 .wlf-title {{ font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }}
 .wlf-sub {{ font-size: 11px; color: var(--wlf-muted); }}
 .wlf-pill {{ color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
-.wlf-progress {{ height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }}
+.wlf-progress {{ height: 5px; background: color-mix(in srgb, var(--wlf-border) 50%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }}
 .wlf-progress > div {{ height: 5px; border-radius: 999px; }}
-.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 2px; }}
-.wlf-kpi {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-forest);
-  border-radius: 7px; padding: 5px 6px; min-width: 0; }}
-.wlf-kpi-label {{ font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin-top: 6px;
+  background: color-mix(in srgb, var(--wlf-card2) 72%, transparent); border-radius: 10px; padding: 6px 0; overflow: hidden; }}
+.wlf-kpi {{ background: transparent; border: 0; border-top: 2.5px solid var(--wlf-forest);
+  border-left: 1px solid color-mix(in srgb, var(--wlf-border) 55%, transparent);
+  border-radius: 0; padding: 4px 8px 2px; min-width: 0; }}
+.wlf-kpi:first-child {{ border-left: 0; }}
+.wlf-kpi-label {{ font-size: 9.5px; color: var(--wlf-muted); white-space: normal; overflow: visible;
   text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }}
 .wlf-sym {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
-  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 4px; border-radius: 3px; }}
-.wlf-kpi-value {{ font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }}
+  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 4px; border-radius: 4px; }}
+.wlf-kpi-value {{ font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }}
 .wlf-tags {{ display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }}
-.wlf-tag {{ font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2);
-  border: 1px solid var(--wlf-border); border-radius: 5px; padding: 2px 7px; }}
+.wlf-tag {{ font-size: 10.5px; color: var(--wlf-muted); background: color-mix(in srgb, var(--wlf-card2) 85%, transparent);
+  border: 0; border-radius: 999px; padding: 2px 9px; }}
 .wlf-tag b {{ color: var(--wlf-ink); font-weight: 650; }}
-.wlf-tag-forest {{ border-color: color-mix(in srgb, var(--wlf-forest) 45%, var(--wlf-border)); }}
+.wlf-tag-forest {{ background: color-mix(in srgb, var(--wlf-forest) 12%, var(--wlf-card2)); }}
 .wlf-tag-forest b {{ color: var(--wlf-forest); }}
-.wlf-note {{ font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }}
+.wlf-note {{ font-size: 10.5px; color: var(--wlf-muted); line-height: 1.4; }}
 .wlf-note-strong {{ font-size: 10.5px; color: var(--wlf-kill); font-weight: 700; }}
 .wlf-jump-link {{ font-size: 11px; font-weight: 600; color: var(--wlf-forest) !important; text-decoration: none;
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 2px 9px; }}
-.wlf-jump-link:hover {{ border-color: var(--wlf-forest); }}
+  background: var(--wlf-card2); border: 0; border-radius: 999px; padding: 3px 10px; }}
+.wlf-jump-link:hover {{ background: color-mix(in srgb, var(--wlf-forest) 12%, var(--wlf-card2)); }}
 .wlf-legend {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }}
 .wlf-legend-compact {{ grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }}
 .wlf-leg-group {{ display: flex; flex-direction: column; gap: 3px; min-width: 0; }}
 .wlf-leg-head {{ font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--wlf-muted);
-  border-bottom: 1px solid var(--wlf-border); padding-bottom: 2px; margin-bottom: 2px; }}
+  border-bottom: 1px solid color-mix(in srgb, var(--wlf-border) 65%, transparent); padding-bottom: 2px; margin-bottom: 2px; }}
 .wlf-leg-items {{ display: flex; flex-direction: column; gap: 3px; }}
 .wlf-leg {{ display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }}
 .wlf-leg-off {{ opacity: 0.42; filter: grayscale(0.45); }}
 .wlf-swbox {{ width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }}
-.wlf-ramps {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }}
+.wlf-ramps {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }}
 .wlf-ramp {{ display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }}
-.wlf-ramp i {{ width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }}
+  background: var(--wlf-card2); border: 0; border-radius: 999px; padding: 2px 9px; }}
+.wlf-ramp i {{ width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.3); border-radius: 2px; }}
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {{
   gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
 }}
@@ -680,7 +691,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
   flex: 0 0 auto !important; width: auto !important; min-width: max-content !important;
 }}
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {{
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px;
+  background: var(--wlf-card2); border: 0; border-radius: 999px;
   padding: 2px 10px 2px 7px; margin: 0 !important; white-space: nowrap !important;
 }}
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {{
@@ -698,43 +709,43 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 [data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {{
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["kills"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
 }}
-.wlf-activity {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }}
-.wlf-act-head {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+.wlf-activity {{ margin-top: 8px; border-top: 1px solid color-mix(in srgb, var(--wlf-border) 50%, transparent); padding-top: 7px; }}
+.wlf-act-head {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
   font-size: 11px; font-weight: 700; letter-spacing: .01em; color: var(--wlf-ink); flex-wrap: wrap; }}
 .wlf-mode {{ display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }}
 .wlf-mode i {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; }}
 .wlf-mode b {{ color: var(--wlf-ink); }}
-.wlf-stat-row {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }}
-.wlf-stat-col {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-left: 3px solid var(--wlf-forest);
-  border-radius: 6px; padding: 5px 8px; min-width: 0; }}
-.wlf-stat-label {{ font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }}
-.wlf-stat-value {{ font-size: 15.5px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }}
+.wlf-stat-row {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
+  background: color-mix(in srgb, var(--wlf-card2) 72%, transparent); border-radius: 10px; padding: 6px 0; }}
+.wlf-stat-col {{ background: transparent; border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--wlf-border) 55%, transparent);
+  border-radius: 0; padding: 2px 9px; min-width: 0; }}
+.wlf-stat-col:first-child {{ border-left: 0; }}
+.wlf-dot {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle; }}
+.wlf-stat-label {{ font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.2; }}
+.wlf-stat-value {{ font-size: 15px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }}
 .wlf-stat-sub {{ font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }}
-.wlf-inspector {{ margin-top: 2px; }}
-.wlf-insp-agent {{ font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
-  border-left: 3px solid var(--wlf-team); border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; }}
+.wlf-inspector {{ margin-top: 0; }}
+.wlf-insp-agent {{ font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 0;
+  border-radius: 8px; padding: 4px 9px; margin-bottom: 6px; }}
 .wlf-inspector code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
   color: var(--wlf-ink) !important; background: var(--wlf-bg) !important;
-  border: 1px solid var(--wlf-border); border-radius: 4px; padding: 0 4px; }}
-.wlf-read {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }}
-.wlf-read-title {{ font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }}
-.wlf-read ul {{ margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }}
-.wlf-read li {{ font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }}
-.wlf-read b {{ color: var(--wlf-ink); }}
-.wlf-rail-title {{ font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 0 0 2px; color: var(--wlf-ink); }}
-.wlf-compass {{ margin-top: 2px; color: var(--wlf-muted); }}
-.wlf-scale {{ font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; }}
+  border: 0; border-radius: 4px; padding: 0 4px; }}
+.wlf-chart-track {{ background: color-mix(in srgb, var(--wlf-card2) 72%, transparent); border-radius: 8px; overflow: hidden; }}
+.wlf-rail-title {{ font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 7px 0 3px; color: var(--wlf-ink); }}
+.wlf-compass {{ color: var(--wlf-muted); }}
+.wlf-scale {{ font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; }}
 .wlf-scale span {{ display: inline-block; height: 2px; background: var(--wlf-muted); position: relative; }}
 .wlf-scale span::before, .wlf-scale span::after {{ content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }}
 .wlf-scale span::before {{ left: 0; }} .wlf-scale span::after {{ right: 0; }}
-.wlf-mapcard {{ display: inline-block; }}
-.wlf-map {{ position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
-  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.24); }}
+.wlf-mapcard {{ display: block; }}
+.wlf-map {{ position: relative; background-color: #26452a; border-radius: 8px; overflow: hidden;
+  box-shadow: 0 0 0 1.5px #2b2b22, 0 3px 10px rgba(0,0,0,.18); }}
 .wlf-map > img, .wlf-map > svg {{ position: absolute !important; inset: 0 !important;
   width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important;
   object-fit: fill !important; image-rendering: pixelated !important; }}
 .wlf-deltas {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }}
-.wlf-delta {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }}
+.wlf-delta {{ background: color-mix(in srgb, var(--wlf-card2) 75%, transparent); border: 0; border-radius: 10px; padding: 7px 10px; }}
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
 .wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
 [data-testid="stAppDeployButton"] {{ display: none !important; }}
@@ -1038,7 +1049,7 @@ def _inspector_card(snap: state.Snapshot) -> None:
             cy = st.number_input("Cell Y (0–39)", min_value=0, max_value=snap.height - 1, step=1, key="live_insp_y")
         cell_xy = (int(cx), int(cy))
 
-    st.markdown('<div class="wlf-card" title="" style="margin-top:4px">'
+    st.markdown('<div class="wlf-card" title="" style="margin-top:2px">'
                 + render_inspector_html(snap, insp_mode, cell_xy, agent_key)
                 + '</div>', unsafe_allow_html=True)
 
@@ -1064,15 +1075,14 @@ def _live_fragment() -> None:
     hist = state.history(model)
 
     def render_map_block():
-        st.markdown(map_html(model, flags, size_px=size_px, trails=active_trails), unsafe_allow_html=True)
-        flags_now = _overlay_controls("live", columns=5)
-        st.markdown(_compass_html(show_jump=True)
-                    + '<div class="wlf-note" style="margin-top:6px">Scenery: rock, trails, stream, bridge, cottages, hedgerows. '
-                      'Hover markers or use the inspector for live coordinates.</div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown(map_html(model, flags, size_px=size_px, trails=active_trails), unsafe_allow_html=True)
+            flags_now = _overlay_controls("live", columns=5)
+            st.markdown(_compass_html(show_jump=True), unsafe_allow_html=True)
         return flags_now
 
     if size_px >= 720:
-        left, right = st.columns([1.42, 1.0], gap="medium")
+        left, right = st.columns([1.3, 1.0], gap="medium", vertical_alignment="top")
         with left:
             flags = render_map_block()
         with right:
@@ -1081,10 +1091,10 @@ def _live_fragment() -> None:
                 unsafe_allow_html=True)
             _inspector_card(snap)
             st.markdown('<div class="wlf-card" title="" style="margin-top:8px">' + render_series_html(
-                [("", hist, None)], model.params, panel_h=54, gap=5) + '</div>',
+                [("", hist, None)], model.params, panel_h=52, gap=6, cols=2) + '</div>',
                 unsafe_allow_html=True)
     else:
-        left, right = st.columns([1.08, 1.22], gap="medium")
+        left, right = st.columns([1.05, 1.25], gap="medium", vertical_alignment="top")
         with left:
             flags = render_map_block()
         with right:
@@ -1095,6 +1105,7 @@ def _live_fragment() -> None:
 
         st.markdown('<div class="wlf-card" title="" style="margin-top:10px">' + render_series_html(
             [("", hist, None)], model.params) + '</div>', unsafe_allow_html=True)
+
     st.markdown('<div id="map-key" class="wlf-card wlf-legend-card" title="" style="margin-top:10px">'
                 '<div class="wlf-head"><div><span class="wlf-title">Map Key &amp; Symbology</span> '
                 '<span class="wlf-sub">2× pixel-art terrain sprites &amp; WCAG-verified markers</span></div>'
