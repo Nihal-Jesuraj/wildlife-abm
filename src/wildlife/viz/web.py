@@ -338,12 +338,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<span class="wlf-tag">max poachers <b>{params.max_poachers}</b></span>'
         f'<span class="wlf-tag">tau <b>{params.tau:g}</b></span></div>'
         + (_activity_html(snap, hist) if snap is not None else "")
-        + '<div class="wlf-read"><div class="wlf-read-title">Interpreting the Metrics</div><ul>'
-          '<li><b>N</b> animals, <b>P</b> cumulative kills, <b>A</b> arrests; detections enable ranger arrests.</li>'
-          '<li><b>R</b> and <b>T</b> are the hot-spot risk and threat surfaces; occupancy tracks patrol coverage.</li>'
-          '<li>Burn-in is wildlife-only. Ranger teams and poachers enter at tick B+1.</li>'
-          '</ul></div>'
-        + '<div class="wlf-note" style="margin-top:5px">Sidebar parameter edits apply on <b>Reset</b>.</div></div>'
+        + '<div class="wlf-note" style="margin-top:8px">N animals · P kills · A arrests. Sidebar edits apply on <b>Reset</b>.</div></div>'
     )
 
 
@@ -602,25 +597,24 @@ class VizParkModel(ParkModel):
 # ------------------------------------------------------------------------------------ CSS
 APP_CSS = f"""
 :root {{
-  --wlf-bg: #f3eee2; --wlf-card: #fffdf7; --wlf-card2: #f8f3e7;
-  --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
+  --wlf-bg: #edf0e5; --wlf-card: #f8f7ef; --wlf-card2: #e7ecdf;
+  --wlf-ink: #2d382d; --wlf-muted: #626e5d; --wlf-border: #cbd4bd;
   --wlf-forest: {MAP_THEME["forest"]}; --wlf-meadow: {MAP_THEME["meadow"]};
   --wlf-gold: {MAP_THEME["gold"]}; --wlf-kill: {COLOURS["kill"]}; --wlf-team: {COLOURS["team"]};
-  --wlf-shadow: 0 1px 4px rgba(44,42,33,.06);
+  --wlf-shadow: 0 2px 10px rgba(45,56,45,.045);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }}
 html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }}
 [data-testid="stHeader"] {{ background: transparent !important; }}
 [data-testid="stMainBlockContainer"], .block-container {{ padding-top: 1.1rem !important; padding-bottom: 1.25rem !important; max-width: 100% !important; }}
-[data-testid="stSidebar"] {{ background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }}
+[data-testid="stSidebar"] {{ background: #e7ecdf !important; border-right: 1px solid var(--wlf-border) !important; }}
 [data-testid="stSidebar"] * {{ color: var(--wlf-ink); }}
 [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{ font-family: var(--wlf-serif); }}
 [data-testid="stMarkdownContainer"] > p {{ margin: 0; }}
 [data-testid="stMarkdownContainer"] {{ color: var(--wlf-ink); }}
 .stButton > button {{ border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
-  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }}
+  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; min-height: 40px !important; }}
 .stButton > button:hover {{ border-color: var(--wlf-forest) !important; color: var(--wlf-forest) !important; }}
-.stButton > button {{ min-height: 40px !important; }}
 :where(button, input, [role="radio"], [role="checkbox"], [role="combobox"]):focus-visible {{ outline: 3px solid var(--wlf-gold) !important; outline-offset: 2px !important; }}
 .stButton > button[kind="primary"] {{ background: var(--wlf-forest) !important; color: #fff !important; border-color: var(--wlf-forest) !important; }}
 .stButton > button[kind="primary"]:hover {{ background: var(--wlf-meadow) !important; }}
@@ -633,25 +627,28 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
   color: var(--wlf-ink); margin: 0 0 8px 0; }}
 .wlf-sb-sec {{ font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }}
 .wlf-card {{ background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
-  border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
-  padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }}
+  border: 1px solid color-mix(in srgb, var(--wlf-border) 72%, transparent); border-radius: 14px; box-shadow: var(--wlf-shadow);
+  padding: 13px 16px; height: auto; box-sizing: border-box; overflow: visible; }}
 .wlf-head {{ display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }}
 .wlf-title {{ font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }}
 .wlf-sub {{ font-size: 11px; color: var(--wlf-muted); }}
 .wlf-pill {{ color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
 .wlf-progress {{ height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }}
 .wlf-progress > div {{ height: 5px; border-radius: 999px; }}
-.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 2px; }}
-.wlf-kpi {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-forest);
-  border-radius: 7px; padding: 5px 6px; min-width: 0; }}
-.wlf-kpi-label {{ font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin-top: 7px;
+  background: color-mix(in srgb, var(--wlf-card2) 56%, transparent); border-radius: 11px; padding: 7px 0; overflow: hidden; }}
+.wlf-kpi {{ background: transparent; border: 0; border-top: 3px solid var(--wlf-forest);
+  border-left: 1px solid color-mix(in srgb, var(--wlf-border) 76%, transparent);
+  border-radius: 0; padding: 4px 7px 2px; min-width: 0; }}
+.wlf-kpi:first-child {{ border-left: 0; }}
+.wlf-kpi-label {{ font-size: 10px; color: var(--wlf-muted); white-space: normal; overflow: visible;
   text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }}
 .wlf-sym {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
   color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 4px; border-radius: 3px; }}
 .wlf-kpi-value {{ font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }}
-.wlf-tags {{ display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }}
-.wlf-tag {{ font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2);
-  border: 1px solid var(--wlf-border); border-radius: 5px; padding: 2px 7px; }}
+.wlf-tags {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+.wlf-tag {{ font-size: 10.5px; color: var(--wlf-muted); background: color-mix(in srgb, var(--wlf-card2) 76%, transparent);
+  border: 1px solid transparent; border-radius: 999px; padding: 3px 9px; }}
 .wlf-tag b {{ color: var(--wlf-ink); font-weight: 650; }}
 .wlf-tag-forest {{ border-color: color-mix(in srgb, var(--wlf-forest) 45%, var(--wlf-border)); }}
 .wlf-tag-forest b {{ color: var(--wlf-forest); }}
@@ -704,9 +701,10 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-mode {{ display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }}
 .wlf-mode i {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; }}
 .wlf-mode b {{ color: var(--wlf-ink); }}
-.wlf-stat-row {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }}
-.wlf-stat-col {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-left: 3px solid var(--wlf-forest);
-  border-radius: 6px; padding: 5px 8px; min-width: 0; }}
+.wlf-stat-row {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
+  background: color-mix(in srgb, var(--wlf-card2) 56%, transparent); border-radius: 10px; padding: 7px 0; }}
+.wlf-stat-col {{ background: transparent; border: 0; border-left: 3px solid var(--wlf-forest);
+  border-radius: 0; padding: 4px 9px; min-width: 0; }}
 .wlf-stat-label {{ font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }}
 .wlf-stat-value {{ font-size: 15.5px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }}
 .wlf-stat-sub {{ font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }}
@@ -716,7 +714,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-inspector code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
   color: var(--wlf-ink) !important; background: var(--wlf-bg) !important;
   border: 1px solid var(--wlf-border); border-radius: 4px; padding: 0 4px; }}
-.wlf-read {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }}
+.wlf-read {{ margin-top: 9px; border-top: 1px solid color-mix(in srgb, var(--wlf-border) 70%, transparent); padding-top: 7px; }}
 .wlf-read-title {{ font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }}
 .wlf-read ul {{ margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }}
 .wlf-read li {{ font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }}
@@ -734,7 +732,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
   width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important;
   object-fit: fill !important; image-rendering: pixelated !important; }}
 .wlf-deltas {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }}
-.wlf-delta {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }}
+.wlf-delta {{ background: color-mix(in srgb, var(--wlf-card2) 70%, transparent); border: 1px solid transparent; border-radius: 10px; padding: 7px 10px; }}
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
 .wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
 [data-testid="stAppDeployButton"] {{ display: none !important; }}
