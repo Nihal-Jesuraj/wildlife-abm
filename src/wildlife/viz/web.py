@@ -60,6 +60,17 @@ def policy_label(code: str) -> str:
 # ------------------------------------------------------------------------------------ colours / legend
 COLOURS = dict(symbols.SVG_COLOURS)
 
+MAP_THEME = {
+    "forest": PALETTE.get("forest", "#3f6b3a"),
+    "meadow": PALETTE.get("meadow", "#5c8a4c"),
+    "gold": PALETTE.get("gold", "#b98a2e"),
+    "cream": PALETTE.get("cream", "#f5eed8"),
+    "risk": PALETTE["risk"],
+    "threat": PALETTE["threat"],
+    "visits": PALETTE["visits"],
+    "kills": PALETTE["kills"],
+}
+
 LEGEND_GROUPS = (
     ("Habitat", (
         ("raster", "forest", "forest: high habitat quality", None),
@@ -277,8 +288,8 @@ def _activity_html(snap: state.Snapshot, hist: state.History | None = None) -> s
         f'<div class="wlf-act-head"><span>Spatial Coverage &amp; Poacher States</span><span class="wlf-sub">{mode_bits}</span></div>'
         '<div class="wlf-stat-row">'
         + stat("occupied cells", occupied, f"{100.0 * occupied / cells:.0f}% of the park", COLOURS["series_N"])
-        + stat("team coverage", visited, "cells visited", COLOURS["series_A"])
-        + stat("evidence", len(snap.evidence), "items on the map", "#b98a2e")
+        + stat("team coverage", visited, "cells visited", COLOURS["team"])
+        + stat("evidence", len(snap.evidence), "items on the map", COLOURS["evidence"])
         + stat("last kill", last_kill, f"{recent_50} kills in last 50 ticks", COLOURS["kill"],
                val_style=f"color:{COLOURS['kill']};font-size:13.5px")
         + '</div></div>'
@@ -289,16 +300,13 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
                          snap: state.Snapshot | None = None,
                          hist: state.History | None = None) -> str:
     done = c.tick >= c.horizon
-    phase_col = "#7b7464" if c.phase == state.BURN_IN else "#3f6b3a"
+    phase_col = "#7b7464" if c.phase == state.BURN_IN else MAP_THEME["forest"]
     phase_title = "Burn-In Phase" if c.phase == state.BURN_IN else "Evaluation Phase"
     pct = 100.0 * min(c.tick, c.horizon) / c.horizon
 
     def tile(label, sym, value, colour):
-        badge = (f' <span class="wlf-sym" style="background:color-mix(in srgb, {colour} 16%, transparent);'
-                 f'color:{colour}">{sym}</span>') if sym else ""
-        return (f'<div class="wlf-kpi" style="border-top-color:{colour};'
-                f'background:color-mix(in srgb, {colour} 6%, var(--wlf-card2));'
-                f'border-color:color-mix(in srgb, {colour} 22%, var(--wlf-border))">'
+        badge = f' <span class="wlf-sym">{sym}</span>' if sym else ""
+        return (f'<div class="wlf-kpi" style="border-top-color:{colour}">'
                 f'<div class="wlf-kpi-label">{label}{badge}</div>'
                 f'<div class="wlf-kpi-value">{value}</div></div>')
 
@@ -307,10 +315,10 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         tile("Cumulative Kills", "P", c.kills, COLOURS["series_P"]),
         tile("Poacher Arrests", "A", c.arrests, COLOURS["series_A"]),
         tile("Active Poachers", "", c.n_poachers, COLOURS["series_poachers"]),
-        tile("Detections", "", c.detections, "#28757d"),
+        tile("Detections", "", c.detections, PALETTE["threat"]),
     ])
     state_note = (f'<span class="wlf-note-strong">finished at tick {c.horizon} — press Reset</span>' if done else "")
-    learn_cls = "wlf-tag wlf-tag-green" if params.learning else "wlf-tag"
+    learn_cls = "wlf-tag wlf-tag-forest" if params.learning else "wlf-tag"
     return (
         f'<div>'
         f'<div class="wlf-head"><div>'
@@ -320,7 +328,7 @@ def render_counters_html(c: state.Counters, params: Params, seed: int,
         f'<div class="wlf-sub" style="margin:0 0 8px">Burn-in: ticks 1–{c.burn_in} (animals only) · Evaluation: ticks {c.burn_in + 1}–{c.horizon}</div>'
         f'<div class="wlf-kpis">{tiles}</div>'
         f'<div class="wlf-tags">'
-        f'<span class="wlf-tag wlf-tag-green">policy <b>{policy_label(params.policy)}</b></span>'
+        f'<span class="wlf-tag wlf-tag-forest">policy <b>{policy_label(params.policy)}</b></span>'
         f'<span class="{learn_cls}">learning <b>{"ON" if params.learning else "OFF"}</b></span>'
         f'<span class="wlf-tag"><b>{params.n_teams}</b> teams</span>'
         f'<span class="wlf-tag">seed <b>{seed}</b></span>'
@@ -354,7 +362,7 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
                 cx, cy = t.x, t.y
                 tgt = f"({t.target[0]}, {t.target[1]})" if t.target is not None else "selecting..."
                 agent_line = (
-                    f'<div class="wlf-insp-agent"><b>Ranger Team {t.index}</b> · '
+                    f'<div class="wlf-insp-agent" style="border-left-color:{COLOURS["team"]}"><b>Ranger Team {t.index}</b> · '
                     f'Cell <code>({t.x}, {t.y})</code> · Target <code>{tgt}</code></div>'
                 )
         elif agent_key.startswith("poacher:"):
@@ -365,7 +373,7 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
                 cx, cy = pm.x, pm.y
                 col = COLOURS.get(pm.mode, "#2c2a21")
                 agent_line = (
-                    f'<div class="wlf-insp-agent"><b>Poacher #{pm.uid}</b> · '
+                    f'<div class="wlf-insp-agent" style="border-left-color:{col}"><b>Poacher #{pm.uid}</b> · '
                     f'State <b style="color:{col}">{pm.mode}</b> · '
                     f'Trip kills <b>{pm.kills}</b> · Cell <code>({pm.x}, {pm.y})</code></div>'
                 )
@@ -392,9 +400,9 @@ def render_inspector_html(snap: state.Snapshot, mode: str, cell_xy: tuple[int, i
         f'{agent_line}'
         f'<div class="wlf-stat-row">'
         + box("Habitat H", f"{hab:.2f}", f"{n_ani} deer in cell", COLOURS["series_N"])
-        + box("Risk R", f"{r_val:.2f}", "poacher memory", "#d62862")
-        + box("Threat T", f"{t_val:.2f}", "ranger hotspot", "#148fa0")
-        + box("Visits / Kills", f"{v_val} / {k_val}", "patrols / kills", "#b98a2e")
+        + box("Risk R", f"{r_val:.2f}", "poacher memory", PALETTE["risk"])
+        + box("Threat T", f"{t_val:.2f}", "ranger hotspot", PALETTE["threat"])
+        + box("Visits / Kills", f"{v_val} / {k_val}", "patrols / kills", MAP_THEME["gold"])
         + '</div></div>'
     )
 
@@ -592,140 +600,139 @@ class VizParkModel(ParkModel):
 
 
 # ------------------------------------------------------------------------------------ CSS
-APP_CSS = """
-:root {
+APP_CSS = f"""
+:root {{
   --wlf-bg: #f3eee2; --wlf-card: #fffdf7; --wlf-card2: #f8f3e7;
   --wlf-ink: #2c2a21; --wlf-muted: #6d6657; --wlf-border: #d9cdb5;
-  --wlf-green: #3f6b3a; --wlf-green2: #5c8a4c; --wlf-gold: #b98a2e;
-  --wlf-clay: #a9553a; --wlf-blue: #3d6f9e;
-  --wlf-shadow: 0 1px 4px rgba(60,45,25,.06);
+  --wlf-forest: {MAP_THEME["forest"]}; --wlf-meadow: {MAP_THEME["meadow"]};
+  --wlf-gold: {MAP_THEME["gold"]}; --wlf-kill: {COLOURS["kill"]}; --wlf-team: {COLOURS["team"]};
+  --wlf-shadow: 0 1px 4px rgba(44,42,33,.06);
   --wlf-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-}
-html, body, .stApp, [data-testid="stAppViewContainer"] { background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }
-[data-testid="stHeader"] { background: transparent !important; }
-[data-testid="stSidebar"] { background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }
-[data-testid="stSidebar"] * { color: var(--wlf-ink); }
-[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 { font-family: var(--wlf-serif); }
-[data-testid="stMarkdownContainer"] > p { margin: 0; }
-[data-testid="stMarkdownContainer"] { color: var(--wlf-ink); }
-.stButton > button { border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
-  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }
-.stButton > button:hover { border-color: var(--wlf-green) !important; color: var(--wlf-green) !important; }
-.stButton > button[kind="primary"] { background: var(--wlf-green) !important; color: #fff !important; border-color: var(--wlf-green) !important; }
-.stButton > button[kind="primary"]:hover { background: var(--wlf-green2) !important; }
-.stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label { font-size: 12px !important; }
-.stCheckbox { margin-bottom: -8px; }
-.wlf-page-title { font-family: var(--wlf-serif) !important; font-size: 30px !important; font-weight: 700 !important;
+}}
+html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-bg) !important; color: var(--wlf-ink) !important; }}
+[data-testid="stHeader"] {{ background: transparent !important; }}
+[data-testid="stSidebar"] {{ background: var(--wlf-card2) !important; border-right: 1px solid var(--wlf-border) !important; }}
+[data-testid="stSidebar"] * {{ color: var(--wlf-ink); }}
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{ font-family: var(--wlf-serif); }}
+[data-testid="stMarkdownContainer"] > p {{ margin: 0; }}
+[data-testid="stMarkdownContainer"] {{ color: var(--wlf-ink); }}
+.stButton > button {{ border-radius: 7px !important; font-weight: 600 !important; border: 1px solid var(--wlf-border) !important;
+  background: var(--wlf-card) !important; color: var(--wlf-ink) !important; }}
+.stButton > button:hover {{ border-color: var(--wlf-forest) !important; color: var(--wlf-forest) !important; }}
+.stButton > button[kind="primary"] {{ background: var(--wlf-forest) !important; color: #fff !important; border-color: var(--wlf-forest) !important; }}
+.stButton > button[kind="primary"]:hover {{ background: var(--wlf-meadow) !important; }}
+.stCheckbox label, .stSelectbox label, .stSlider label, .stNumberInput label {{ font-size: 12px !important; }}
+.stCheckbox {{ margin-bottom: -8px; }}
+.wlf-page-title {{ font-family: var(--wlf-serif) !important; font-size: 30px !important; font-weight: 700 !important;
   line-height: 1.15 !important; letter-spacing: -0.015em !important; color: var(--wlf-ink) !important;
-  margin: 2px 0 10px 0 !important; padding: 0 !important; }
-.wlf-sb-title { font-family: var(--wlf-serif); font-size: 16.5px; font-weight: 700; line-height: 1.25;
-  color: var(--wlf-ink); margin: 0 0 8px 0; }
-.wlf-sb-sec { font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }
-.wlf-card { background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
+  margin: 2px 0 10px 0 !important; padding: 0 !important; }}
+.wlf-sb-title {{ font-family: var(--wlf-serif); font-size: 16.5px; font-weight: 700; line-height: 1.25;
+  color: var(--wlf-ink); margin: 0 0 8px 0; }}
+.wlf-sb-sec {{ font-size: 11px; font-weight: 650; color: var(--wlf-muted); margin: 10px 0 4px; }}
+.wlf-card {{ background: var(--wlf-card) !important; color: var(--wlf-ink) !important;
   border: 1px solid var(--wlf-border); border-radius: 8px; box-shadow: var(--wlf-shadow);
-  padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }
-.wlf-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
-.wlf-title { font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }
-.wlf-sub { font-size: 11px; color: var(--wlf-muted); }
-.wlf-pill { color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.wlf-progress { height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }
-.wlf-progress > div { height: 5px; border-radius: 999px; }
-.wlf-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }
-.wlf-kpi { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-green);
-  border-radius: 7px; padding: 6px 8px; min-width: 0; }
-.wlf-kpi-label { font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
-  text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
-.wlf-sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
-  padding: 0 4px; border-radius: 3px; }
-.wlf-kpi-value { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }
-.wlf-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-.wlf-tag { font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2);
-  border: 1px solid color-mix(in srgb, var(--wlf-border) 80%, transparent); border-radius: 5px; padding: 2px 7px; }
-.wlf-tag b { color: var(--wlf-ink); font-weight: 650; }
-.wlf-tag-green { background: color-mix(in srgb, var(--wlf-green) 8%, var(--wlf-card2));
-  border-color: color-mix(in srgb, var(--wlf-green) 26%, var(--wlf-border)); }
-.wlf-tag-green b { color: var(--wlf-green); }
-.wlf-note { font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }
-.wlf-note-strong { font-size: 10.5px; color: var(--wlf-clay); font-weight: 700; }
-.wlf-jump-link { font-size: 11px; font-weight: 600; color: var(--wlf-green) !important; text-decoration: none;
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 2px 9px; }
-.wlf-jump-link:hover { border-color: var(--wlf-green); }
-.wlf-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }
-.wlf-legend-compact { grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }
-.wlf-leg-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.wlf-leg-head { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--wlf-muted);
-  border-bottom: 1px solid var(--wlf-border); padding-bottom: 2px; margin-bottom: 2px; }
-.wlf-leg-items { display: flex; flex-direction: column; gap: 3px; }
-.wlf-leg { display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }
-.wlf-leg-off { opacity: 0.42; filter: grayscale(0.45); }
-.wlf-swbox { width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }
-.wlf-ramps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
-.wlf-ramp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
-  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }
-.wlf-ramp i { width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {
+  padding: 11px 14px; height: auto; box-sizing: border-box; overflow: visible; }}
+.wlf-head {{ display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }}
+.wlf-title {{ font-family: var(--wlf-serif); font-size: 15.5px; font-weight: 700; color: var(--wlf-ink); }}
+.wlf-sub {{ font-size: 11px; color: var(--wlf-muted); }}
+.wlf-pill {{ color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
+.wlf-progress {{ height: 5px; background: color-mix(in srgb, var(--wlf-border) 55%, transparent); border-radius: 999px; margin: 4px 0 4px; overflow: hidden; }}
+.wlf-progress > div {{ height: 5px; border-radius: 999px; }}
+.wlf-kpis {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 2px; }}
+.wlf-kpi {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-top: 3px solid var(--wlf-forest);
+  border-radius: 7px; padding: 6px 8px; min-width: 0; }}
+.wlf-kpi-label {{ font-size: 9px; color: var(--wlf-muted); white-space: normal; overflow: visible;
+  text-overflow: clip; line-height: 1.2; min-height: 22px; word-break: keep-all; overflow-wrap: normal; hyphens: none; }}
+.wlf-sym {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 700;
+  color: var(--wlf-ink); background: color-mix(in srgb, var(--wlf-border) 55%, transparent); padding: 0 4px; border-radius: 3px; }}
+.wlf-kpi-value {{ font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 1px; color: var(--wlf-ink); }}
+.wlf-tags {{ display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }}
+.wlf-tag {{ font-size: 10.5px; color: var(--wlf-muted); background: var(--wlf-card2);
+  border: 1px solid var(--wlf-border); border-radius: 5px; padding: 2px 7px; }}
+.wlf-tag b {{ color: var(--wlf-ink); font-weight: 650; }}
+.wlf-tag-forest {{ border-color: color-mix(in srgb, var(--wlf-forest) 45%, var(--wlf-border)); }}
+.wlf-tag-forest b {{ color: var(--wlf-forest); }}
+.wlf-note {{ font-size: 10.5px; color: var(--wlf-muted); line-height: 1.45; }}
+.wlf-note-strong {{ font-size: 10.5px; color: var(--wlf-kill); font-weight: 700; }}
+.wlf-jump-link {{ font-size: 11px; font-weight: 600; color: var(--wlf-forest) !important; text-decoration: none;
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 2px 9px; }}
+.wlf-jump-link:hover {{ border-color: var(--wlf-forest); }}
+.wlf-legend {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 255px)); gap: 10px 14px; font-size: 10.5px; color: var(--wlf-ink); }}
+.wlf-legend-compact {{ grid-template-columns: repeat(auto-fit, minmax(185px, 240px)); gap: 7px 10px; }}
+.wlf-leg-group {{ display: flex; flex-direction: column; gap: 3px; min-width: 0; }}
+.wlf-leg-head {{ font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--wlf-muted);
+  border-bottom: 1px solid var(--wlf-border); padding-bottom: 2px; margin-bottom: 2px; }}
+.wlf-leg-items {{ display: flex; flex-direction: column; gap: 3px; }}
+.wlf-leg {{ display: inline-flex; align-items: center; gap: 6px; line-height: 1.25; }}
+.wlf-leg-off {{ opacity: 0.42; filter: grayscale(0.45); }}
+.wlf-swbox {{ width: 20px; height: 18px; flex: 0 0 20px; display: inline-flex; align-items: center; justify-content: center; }}
+.wlf-ramps {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }}
+.wlf-ramp {{ display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--wlf-muted);
+  background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px; padding: 1px 8px; }}
+.wlf-ramp i {{ width: 10px; height: 8px; display: inline-block; border: 1px solid rgba(20,16,10,.35); border-radius: 2px; }}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stHorizontalBlock"] {{
   gap: 6px !important; flex-wrap: wrap !important; align-items: center !important;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"] {
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"] {{
   flex: 0 0 auto !important; width: auto !important; min-width: max-content !important;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] .stCheckbox {{
   background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 999px;
   padding: 2px 10px 2px 7px; margin: 0 !important; white-space: nowrap !important;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0245e; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(2) .stCheckbox label p::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #19d3e6; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(3) .stCheckbox label p::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f5eed8; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(4) .stCheckbox label p::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #fff2b0; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
-}
-[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d9332b; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
-}
-.wlf-activity { margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }
-.wlf-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: .01em; color: var(--wlf-ink); flex-wrap: wrap; }
-.wlf-mode { display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }
-.wlf-mode i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.wlf-mode b { color: var(--wlf-ink); }
-.wlf-stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.wlf-stat-col { background: var(--wlf-card2); border-left: 3px solid var(--wlf-green);
-  border-radius: 6px; padding: 5px 8px; min-width: 0; }
-.wlf-stat-label { font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }
-.wlf-stat-value { font-size: 15.5px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }
-.wlf-stat-sub { font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }
-.wlf-inspector { margin-top: 2px; }
-.wlf-insp-agent { font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2);
-  border-left: 3px solid var(--wlf-blue); border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; }
-.wlf-read { margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }
-.wlf-read-title { font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }
-.wlf-read ul { margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }
-.wlf-read li { font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }
-.wlf-read b { color: var(--wlf-ink); }
-.wlf-rail-title { font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 0 0 2px; color: var(--wlf-ink); }
-.wlf-compass { margin-top: 2px; color: var(--wlf-muted); }
-.wlf-scale { font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-.wlf-scale span { display: inline-block; height: 2px; background: var(--wlf-muted); position: relative; }
-.wlf-scale span::before, .wlf-scale span::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }
-.wlf-scale span::before { left: 0; } .wlf-scale span::after { right: 0; }
-.wlf-mapcard { display: inline-block; }
-.wlf-map { position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
-  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.24); }
-.wlf-deltas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }
-.wlf-delta { background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }
-.wlf-delta-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }
-.wlf-delta-val { font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }
-[data-testid="stAppDeployButton"] { display: none !important; }
-@media (max-width: 900px) {
-  .wlf-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .wlf-legend { grid-template-columns: 1fr; }
-}
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(1) .stCheckbox label p::before {{
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["risk"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(2) .stCheckbox label p::before {{
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["threat"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(3) .stCheckbox label p::before {{
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["cream"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(4) .stCheckbox label p::before {{
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["visits"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}}
+[data-testid="stElementContainer"]:has(.wlf-ov-anchor) + [data-testid="stLayoutWrapper"] [data-testid="stColumn"]:nth-child(5) .stCheckbox label p::before {{
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: {PALETTE["kills"]}; border: 1px solid #14100a; margin-right: 5px; vertical-align: middle;
+}}
+.wlf-activity {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 8px; }}
+.wlf-act-head {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+  font-size: 11px; font-weight: 700; letter-spacing: .01em; color: var(--wlf-ink); flex-wrap: wrap; }}
+.wlf-mode {{ display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; font-size: 10.5px; font-weight: 500; color: var(--wlf-muted); }}
+.wlf-mode i {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; }}
+.wlf-mode b {{ color: var(--wlf-ink); }}
+.wlf-stat-row {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }}
+.wlf-stat-col {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-left: 3px solid var(--wlf-forest);
+  border-radius: 6px; padding: 5px 8px; min-width: 0; }}
+.wlf-stat-label {{ font-size: 9px; color: var(--wlf-muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.15; }}
+.wlf-stat-value {{ font-size: 15.5px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 1px; color: var(--wlf-ink); }}
+.wlf-stat-sub {{ font-size: 9.5px; color: var(--wlf-muted); line-height: 1.15; }}
+.wlf-inspector {{ margin-top: 2px; }}
+.wlf-insp-agent {{ font-size: 11px; color: var(--wlf-ink); background: var(--wlf-card2); border: 1px solid var(--wlf-border);
+  border-left: 3px solid var(--wlf-team); border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; }}
+.wlf-read {{ margin-top: 9px; border-top: 1px dashed var(--wlf-border); padding-top: 7px; }}
+.wlf-read-title {{ font-size: 11px; font-weight: 700; letter-spacing: .01em; margin-bottom: 3px; }}
+.wlf-read ul {{ margin: 0; padding-left: 15px; columns: 2; column-gap: 16px; }}
+.wlf-read li {{ font-size: 10px; line-height: 1.4; color: var(--wlf-muted); margin-bottom: 2px; break-inside: avoid; }}
+.wlf-read b {{ color: var(--wlf-ink); }}
+.wlf-rail-title {{ font-family: var(--wlf-serif); font-size: 12px; font-weight: 700; margin: 0 0 2px; color: var(--wlf-ink); }}
+.wlf-compass {{ margin-top: 2px; color: var(--wlf-muted); }}
+.wlf-scale {{ font-size: 9.5px; color: var(--wlf-muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; }}
+.wlf-scale span {{ display: inline-block; height: 2px; background: var(--wlf-muted); position: relative; }}
+.wlf-scale span::before, .wlf-scale span::after {{ content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: var(--wlf-muted); }}
+.wlf-scale span::before {{ left: 0; }} .wlf-scale span::after {{ right: 0; }}
+.wlf-mapcard {{ display: inline-block; }}
+.wlf-map {{ position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
+  box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.24); }}
+.wlf-deltas {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }}
+.wlf-delta {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }}
+.wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
+.wlf-delta-val {{ font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }}
+[data-testid="stAppDeployButton"] {{ display: none !important; }}
+@media (max-width: 900px) {{
+  .wlf-kpis {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+  .wlf-legend {{ grid-template-columns: 1fr; }}
+}}
 """
 
 
