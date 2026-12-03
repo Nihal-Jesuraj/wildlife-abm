@@ -208,8 +208,8 @@ def render_dynamic_html(snap: state.Snapshot, flags: OverlayFlags,
                         trails: dict[int, list[tuple[int, int]]] | None = None,
                         extra_svg: str = "") -> str:
     uri = terrain.dynamic_uri(snap.layers, flags)
-    return (f'<img alt="park map" title="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
-            f'image-rendering:pixelated;display:block"/>'
+    return (f'<img class="wlf-dyn" alt="park map" title="" src="{uri}" style="position:absolute;inset:0;width:100%;height:100%;'
+            f'object-fit:fill;image-rendering:pixelated;display:block"/>'
             + map_svg_layer(snap, flags, trails=trails, extra_svg=extra_svg))
 
 
@@ -724,6 +724,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{ background: var(--wlf-
 .wlf-mapcard {{ display: inline-block; }}
 .wlf-map {{ position: relative; background-color: #26452a; border-radius: 6px; overflow: hidden;
   box-shadow: 0 0 0 2px #2b2b22, 0 3px 10px rgba(0,0,0,.24); }}
+.wlf-map > img, .wlf-map > svg {{ position: absolute !important; inset: 0 !important;
+  width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important;
+  object-fit: fill !important; image-rendering: pixelated !important; }}
 .wlf-deltas {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 6px 0 8px; }}
 .wlf-delta {{ background: var(--wlf-card2); border: 1px solid var(--wlf-border); border-radius: 6px; padding: 5px 9px; }}
 .wlf-delta-lbl {{ font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--wlf-muted); }}
